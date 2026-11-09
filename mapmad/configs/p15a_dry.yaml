@@ -1,0 +1,21 @@
+# Phase 15a DRY (Part 1 only, never results): p15a_stop.yaml with its own output folder and a tiny 15c sample.
+extends: p15a_stop.yaml
+out_dir: p15a_dry/chain
+
+p15a:
+  v3diag:
+    runs: p14b3_v3/runs/practice
+    arms: {shown: M3_P, hidden: M3h_P}
+    states_per_mode: 20
+    early_steps: 40
+    seed: 15
+    behind_deg: 150.0
+    reading_cut: 0.5
+
+run:
+  max_steps: 300                      # DRY only: short runs (the real cells drive 1,000 steps)
+
+sets:                                 # out_dir is two levels deep here: the set paths one level more up
+  p13d: {folder: ../../p13_claim/dev_set}
+  p14d: {folder: ../../p14a_finish/sets/p14d}
+  practice: {file: ../../p14a_finish/sets/practice.json}

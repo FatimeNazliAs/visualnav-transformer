@@ -66,9 +66,33 @@ def vf_wire(cfg: Dict[str, Any], name: str, teacher: Dict[str, Any], itm: Option
             "teacher": teacher}
 
 
+def stop_wire(table: ArmTable, name: str, dg: Dict[str, Any], vlm: Optional[Tuple[str, int]],
+              vlm_cache: Optional[str] = None) -> Dict[str, Any]:
+    """Phase 15a: the stop switches of arm `name` as search_v2 keys ({} when both are off = P*'s settings):
+    "stop_marks" = {med_d} (F1-med, config `switches.f1med`), "stop_check" = the VLM check block
+    (stop_check.VlmSpec.from_wire; config `switches.vlm`, tau = the dev choice, the arm's variant, the VLM server
+    (host, port) of this GPU, the answer cache below <out_dir>/vlm/cache unless the config names one; vlm_cache =
+    "on" | "off" overrides the config's cache mode)."""
+    cfg, a, out = table.cfg, table.arm(name), {}
+    if a.stop_marks == "f1med":
+        out["stop_marks"] = {"med_d": float(cfg["switches"]["f1med"]["med_d"])}
+    if a.stop_check != "none":
+        if vlm is None:
+            raise SystemExit(f"arm {name} needs a VLM server (--vlm-port)")
+        v = cfg["switches"]["vlm"]
+        cache = v.get("cache_dir") or str(table.base / "vlm" / "cache")
+        out["stop_check"] = {"spec": dg["teacher"], "tau": float(table.choices()["tau"]),
+                             "vlm": {"host": vlm[0], "port": int(vlm[1]), "model": str(v["model"])},
+                             "variant": table.vlm_variant(a), "cache_dir": cache,
+                             "cache_mode": vlm_cache or str(v.get("cache_mode", "on")),
+                             **{k: v[k] for k in ("turn_steps", "approach_steps", "spot_m", "goal_m", "buffer")}}
+    return out
+
+
 def arm_wire(table: ArmTable, name: str, train_config: Callable[[str], Dict[str, Any]],
              recog: Optional[Tuple[str, int]] = None, tau: Optional[float] = None,
-             itm: Optional[Tuple[str, int]] = None) -> ArmWire:
+             itm: Optional[Tuple[str, int]] = None, vlm: Optional[Tuple[str, int]] = None,
+             vlm_cache: Optional[str] = None) -> ArmWire:
     """The server settings of arm `name` (Phases 11-12), the same for the exam runner, the video replay and the F check.
     train_config = the NoMaD side's config loader (vint_train.mapmad.config.load_config: base_config chains), used for
     the arm's network config (map window numbers; mapmad_v2.yaml for arms without a v2 network) and V1's crop;
@@ -96,6 +120,7 @@ def arm_wire(table: ArmTable, name: str, train_config: Callable[[str], Dict[str,
             target["recogniser"] = {"host": recog[0], "port": int(recog[1]), "model": r["model"],
                                     "threshold": float(r["threshold"]), "p99": float(r["p99"]), "vlm": bool(r["vlm"])}
         sv["target"] = target
+        sv.update(stop_wire(table, name, dg, vlm, vlm_cache))  # Phase 15a ({} for every earlier arm)
         if a.mark_drive == "amark":  # Phase 14b-2 R4: drive to an accepted cluster at the stop rule's tau
             am = cfg["switches"]["amark"]
             sv["amark"] = {"spec": dg["teacher"], "tau": float(table.choices()["tau"]),

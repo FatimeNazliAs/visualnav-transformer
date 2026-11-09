@@ -43,6 +43,9 @@ PICKS = ("sample0", "stick")  # Phase 14a A1
 UNSTUCK = ("none", "w4")  # Phase 14a W4
 MARK_DRIVE = ("none", "amark")  # Phase 14b-2 A-mark: drive to an accepted target cluster (mapmad_sim/amark.py)
 REVERSE = ("none", "behind")  # Phase 14b-3: "behind" = drive backward to a waypoint behind the robot (|bearing| > 150 deg)
+STOP_MARKS = ("base", "f1med")  # Phase 15a: the stop module's marks (base = P*; f1med = mark_projection.med_cells)
+STOP_CHECK = ("none", "vlm", "vlm_v1", "vlm_v3")  # Phase 15a: VLM check at the stop (vlm = the half-A pick, VLM_PICK.json)
+VLM_PICK_FILE = "VLM_PICK.json"  # Phase 15a: the VLM input variant picked on half A (R1), below out_dir
 CHOICES_FILE = "P12_DEV_CHOICES.json"  # Phase 12: the dev decisions (headline, deltas, tau), below out_dir
 
 
@@ -76,6 +79,8 @@ class Arm:
     unstuck: str = "none"  # Phase 14a: get-unstuck rule (UNSTUCK)
     mark_drive: str = "none"  # Phase 14b-2: drive to the mark (MARK_DRIVE)
     reverse: str = "none"  # Phase 14b-3: reverse execution of behind-waypoints (REVERSE; v3's controller)
+    stop_marks: str = "base"  # Phase 15a: F1-med marks for the stop module (STOP_MARKS)
+    stop_check: str = "none"  # Phase 15a: the VLM check at the stop (STOP_CHECK)
 
     def __post_init__(self) -> None:
         if self.policy not in POLICIES:
@@ -101,6 +106,10 @@ class Arm:
             raise ValueError(f"arm {self.name}: A-mark needs a target layer")
         if self.reverse not in REVERSE:
             raise ValueError(f"arm {self.name}: reverse {REVERSE}")
+        if self.stop_marks not in STOP_MARKS or self.stop_check not in STOP_CHECK:
+            raise ValueError(f"arm {self.name}: stop_marks {STOP_MARKS}, stop_check {STOP_CHECK}")
+        if (self.stop_marks != "base" or self.stop_check != "none") and self.target != "recogniser":
+            raise ValueError(f"arm {self.name}: the stop switches need a recogniser target layer")
         if self.policy in NO_WEIGHTS and (self.pick != "sample0" or self.unstuck != "none" or self.mark_drive != "none"
                                           or self.reverse != "none"):
             raise ValueError(f"arm {self.name}: the driving switches are for network arms only")
@@ -127,6 +136,10 @@ class Arm:
             out["mark_drive"] = self.mark_drive
         if self.reverse != "none":
             out["reverse"] = self.reverse
+        if self.stop_marks != "base":
+            out["stop_marks"] = self.stop_marks
+        if self.stop_check != "none":
+            out["stop_check"] = self.stop_check
         return out
 
     @property
@@ -166,6 +179,16 @@ class ArmTable:
         """P12_DEV_CHOICES.json below out_dir, or None before the dev decisions."""
         f = self.base / CHOICES_FILE
         return json.loads(f.read_text()) if f.exists() else None
+
+    def vlm_variant(self, arm: Arm) -> str:
+        """Phase 15a: the VLM input variant of a checking arm (v1 | v3): named in the arm (vlm_v1 / vlm_v3), else the
+        half-A pick in VLM_PICK.json below out_dir (written by R1 before any C2 run)."""
+        if arm.stop_check.startswith("vlm_"):
+            return arm.stop_check[len("vlm_"):]
+        f = self.base / VLM_PICK_FILE
+        if not f.exists():
+            raise SystemExit(f"arm {arm.name}: {f} does not exist yet (the VLM variant is picked on half A first)")
+        return str(json.loads(f.read_text())["variant"])
 
     def is_headline(self, arm: Arm) -> bool:
         """The arm belongs to the headline pair (P12_DEV_CHOICES.json `headline`; False before it exists)."""

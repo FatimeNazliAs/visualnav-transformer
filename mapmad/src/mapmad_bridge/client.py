@@ -16,7 +16,7 @@ import numpy as np
 
 from mapmad_bridge import protocol
 
-EXTRAS = ("map", "grid", "goal_rect", "maps", "rule", "teacher", "timing", "dets", "vf", "amark")  # Phase 12: rule, teacher, timing; Phase 13: dets, vf; 14b-2: amark
+EXTRAS = ("map", "grid", "goal_rect", "maps", "rule", "teacher", "timing", "dets", "vf", "amark", "vlm")  # Phase 12: rule, teacher, timing; Phase 13: dets, vf; 14b-2: amark; 15a: vlm
 
 
 @dataclass
@@ -82,6 +82,10 @@ class SimClient:
     def save_evidence(self, path: str) -> Dict[str, Any]:
         """Phase 14a: the server writes the episode's stop evidence npz to `path` (inside the simulator container)."""
         return self._call("save_evidence", path=str(path))
+
+    def stop_check_result(self) -> Dict[str, Any]:
+        """Phase 15a: the episode's VLM check summary (mapmad_sim.stop_check.VlmCheck.result: stop, counts, asks)."""
+        return self._call("stop_check_result")
 
     def save(self, folder: str, meta: Dict[str, Any]) -> Dict[str, Any]:
         """Phase 11: the server writes the recorded search episode to `folder` (a path inside the simulator

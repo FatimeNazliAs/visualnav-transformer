@@ -1,4 +1,6 @@
 #!/bin/bash
+# Phase 15a: VLM=<model key> (qwen3vl) also starts ONE VLM server for this GPU (port VPORT0 + GPU, --clients
+# PAIRS_PER_GPU) and passes --vlm-port (and --vlm-cache VLM_CACHE) to every runner; unset = exactly as before.
 # Phase 13 closed-loop runs on ONE GPU = run_p12_pairs.sh (PAIRS_PER_GPU pairs of one simulator server + one
 # recogniser server (model RECOG, default yoloe; none = no sidecar; RECOG_CONFIG = its models file, Phase 14b-2) + one runner, one shared run queue per TOKEN), with
 # two changes: every process is marked MAPMAD_P13_OWNER (the Phase 13 GPU watcher), and RECOG "<model>+itm" (arm VF)
@@ -29,6 +31,9 @@ RECOG=${RECOG:-yoloe}
 ITM=0
 if [[ "$RECOG" == *+itm ]]; then ITM=1; RECOG="${RECOG%+itm}"; fi
 IPORT0=${IPORT0:-5960}
+VLM=${VLM:-}           # Phase 15a: a VLM model key (qwen3vl) -> ONE VLM server for this GPU's pairs (stop_check arms)
+VPORT0=${VPORT0:-5990}
+VLM_CACHE=${VLM_CACHE:-}  # Phase 15a: on | off (run_search --vlm-cache; empty = the config's mode)
 STOP_ARGS=()
 [[ -n "${STOP_FILE:-}" ]] && STOP_ARGS=(--stop-file "$STOP_FILE")
 SUBDIR=""
@@ -59,6 +64,19 @@ if (( ITM == 1 )); then  # one BLIP-2 ITM server for this GPU's pairs (arm VF)
     itm_args=(--itm-port "$iport")
 fi
 
+vlm_args=()
+if [[ -n "$VLM" ]]; then  # Phase 15a: one VLM server for this GPU, serving every pair (--clients; calls serialised)
+    vport=$((VPORT0 + GPU))
+    docker exec "$RECOGC" pkill -f "mapmad_recog.server --model $VLM --port $vport " 2>/dev/null || true
+    run docker exec -d -e MAPMAD_SIDECAR_KEY -e CUDA_VISIBLE_DEVICES="$GPU" -e OMP_NUM_THREADS=4 -e HOME=/model_cache/home \
+        -e HF_HOME=/model_cache/hf -e MAPMAD_P13_OWNER="$OWNER" "$RECOGC" bash -c \
+        "mkdir -p $LOG_DIR/recog_restarts $LOG_DIR/text_reuse; until python -m mapmad_recog.server --model $VLM --port $vport --clients $PAIRS_PER_GPU --text-reuse-out $LOG_DIR/text_reuse/${VLM}_gpu${GPU}.json >> $LOG_DIR/vlm_gpu${GPU}.log 2>&1; do
+             c=\$?; echo \"vlm server exited with \$c, restarting \$(date -Is)\" >> $LOG_DIR/vlm_gpu${GPU}.log
+             echo \"\$(date -Is) exit \$c\" >> $LOG_DIR/recog_restarts/vlm_gpu${GPU}; sleep 3; done"
+    vlm_args=(--vlm-port "$vport")
+    [[ -n "$VLM_CACHE" ]] && vlm_args+=(--vlm-cache "$VLM_CACHE")
+fi
+
 pids=()
 for ((k = 0; k < PAIRS_PER_GPU; k++)); do
     port=$((PORT0 + 10 * GPU + k))
@@ -82,7 +100,7 @@ for ((k = 0; k < PAIRS_PER_GPU; k++)); do
         -e PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True -e CUBLAS_WORKSPACE_CONFIG=:4096:8 -e OMP_NUM_THREADS=2 \
         -e MAPMAD_P13_OWNER="$OWNER" -e PYTHONPATH=/app/visualnav-transformer/mapmad/src -w /app/visualnav-transformer/train \
         "$NOMAD" python -m vint_train.mapmad.closed_loop.run_search --port "$port" --shard "$((10 * GPU + k))" \
-        --claims "$TOKEN" --shutdown-server "${recog_args[@]}" "${itm_args[@]}" "${STOP_ARGS[@]}" "$@" &
+        --claims "$TOKEN" --shutdown-server "${recog_args[@]}" "${itm_args[@]}" "${vlm_args[@]}" "${STOP_ARGS[@]}" "$@" &
     pids+=($!)
 done
 status=0
@@ -93,6 +111,10 @@ if [[ "$RECOG" != none ]]; then  # the runners are done: stop this launch's reco
         docker exec "$RECOGC" pkill -f "until python -m mapmad_recog.server --model $RECOG --port $rport " 2>/dev/null || true
         docker exec "$RECOGC" pkill -f "mapmad_recog.server --model $RECOG --port $rport " 2>/dev/null || true
     done
+fi
+if [[ -n "$VLM" ]]; then
+    docker exec "$RECOGC" pkill -f "until python -m mapmad_recog.server --model $VLM --port $vport " 2>/dev/null || true
+    docker exec "$RECOGC" pkill -f "mapmad_recog.server --model $VLM --port $vport " 2>/dev/null || true
 fi
 if (( ITM == 1 )); then
     docker exec "$RECOGC" pkill -f "until python -m mapmad_recog.itm_server --port $iport " 2>/dev/null || true

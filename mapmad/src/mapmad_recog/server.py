@@ -90,7 +90,8 @@ class RecogService:
                 raise ValueError(f"model {self.key} cannot answer questions")
             self.sync()
             t0 = time.perf_counter()
-            text = self.model.ask([np.asarray(im, np.uint8) for im in msg["images"]], str(msg["question"]))
+            text = self.model.ask([np.asarray(im, np.uint8) for im in msg["images"]], str(msg["question"]),
+                                  int(msg.get("max_new_tokens", 8)))
             self.sync()
             return {"text": text, "model_ms": (time.perf_counter() - t0) * 1e3}
         cuda = self.torch.cuda.is_available()
@@ -147,6 +148,39 @@ def answer(conn: socket.socket, service: RecogService, key: str) -> bool:
         protocol.send(conn, reply)
 
 
+def serve_many(sock: socket.socket, service: RecogService, key: str, clients: int) -> None:
+    """Phase 15a (`--clients` > 1): one thread per connection, up to `clients` at once; every model call goes through
+    one lock (the model answers one request at a time, as with a single client). Ends when a client sends `close`."""
+    import threading
+
+    lock = threading.Lock()
+    stop = threading.Event()
+    slots = threading.BoundedSemaphore(clients)
+
+    class Locked:
+        def handle(self, msg: Dict[str, Any]) -> Dict[str, Any]:
+            with lock:
+                return service.handle(msg)
+
+    def one(conn: socket.socket) -> None:
+        try:
+            with conn:
+                if not answer(conn, Locked(), key):
+                    stop.set()
+        finally:
+            slots.release()
+
+    sock.settimeout(1.0)
+    while not stop.is_set():
+        try:
+            conn, _ = sock.accept()
+        except socket.timeout:
+            continue
+        conn.settimeout(None)
+        slots.acquire()
+        threading.Thread(target=one, args=(conn,), daemon=True).start()
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--model", required=True)
@@ -156,6 +190,8 @@ def main() -> None:
     p.add_argument("--device", default="cuda:0", help="cuda:0 = the GPU in CUDA_VISIBLE_DEVICES; cpu for smoke tests")
     p.add_argument("--text-reuse-out", type=Path, default=None,
                    help="where the text-reuse check is written (default: Phase 9's photo_test/<model>/text_reuse.json)")
+    p.add_argument("--clients", type=int, default=1,
+                   help="Phase 15a: > 1 = serve that many clients at once (one model, calls serialised by a lock)")
     a = p.parse_args()
     key = protocol.auth_key()
     import os
@@ -166,8 +202,12 @@ def main() -> None:
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     sock.bind((a.host, a.port))
-    sock.listen(1)
+    sock.listen(max(1, a.clients))
     print(f"ready: {a.model} on port {a.port}", flush=True)
+    if a.clients > 1:
+        with sock:
+            serve_many(sock, service, key, a.clients)
+        return
     with sock:
         while True:
             conn, _ = sock.accept()

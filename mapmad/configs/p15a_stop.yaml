@@ -1,0 +1,69 @@
+# Phase 15a · Stopping without training: F1-med live + VLM check at the stop (+ 15c v3 diagnosis)
+# (kickoff ~/projects/nomad-mapmad/.p15a_kickoff.md v1.0; rules frozen in /outputs/mapmad/p15a_stop/p15a_rules.md +
+# .sha256, copy in configs/p15a_rules.md). Extends 14b-2 (practice set, P* arms = the "both" cell, harness numbers).
+# P* = FT YOLOE (threshold 0.05) + A-mark + W4, stop = today's rule at tau 0.45 (key rule["0.45"]), F1-med off.
+# No exam set exists in this config (HM3D exam, MP3D exam B, HSSD are never rendered in 15a).
+extends: p14b2_recog.yaml
+out_dir: p15a_stop
+runs_from: null                       # nothing of 14a is replayed here
+seed: 15
+
+recognisers:
+  picked: {model: yoloe_ft, threshold: 0.05, p99: 0.9706774163246155, vlm: false}  # 14b-2 pick (FT, sha256 93c66d28...)
+
+checkpoints:
+  v3:                                 # MapMaD v3 (14b-3 V3.json): 15c only, offline
+    path: p14b3_v3/runs/v3_s1_2026_11_06_05_54_07/ema_9.pth
+    sha256: 49fd5674633af738ee7fba88df4d8f81a3d1ceafc351bcaf023c2740ff281a06
+    config: repo:train/config/mapmad_v3.yaml
+
+switches:
+  f1med:                              # kickoff §3 item 2: 14b-1's F1 pick (p14b1_marks.yaml projection.med_d, 14b-2 R3)
+    med_d: 0.5                        # keep mask pixels within 0.5 m of the mask's median depth (stop module only)
+  vlm:                                # kickoff §3 item 3 (mapmad_sim/stop_check.py)
+    model: qwen3vl                    # Qwen3-VL-8B-Instruct @ 0c351dd0 (p9_models.yaml; 14a's model), greedy
+    turn_steps: 20                    # fired cell not in view -> turn toward it, <= 20 steps, else "unasked"
+    approach_steps: 60                # first "unsure" -> approach once (A-mark goal), <= 60 steps
+    spot_m: 0.5                       # a "no" rejects a 0.5 m disk (A-mark's memory radius)
+    goal_m: 0.9                       # approach goal = nearest free point <= 0.9 m (A-mark)
+    buffer: 40                        # frames kept for V3 (the 3 newest that see the cell)
+    cache_mode: "on"                  # answers cached by (episode, step, frames hash) -> re-runs deterministic
+
+arms:                                 # C0 network arms: the 14b-2 "both" cell (p14b2_recog.yaml), reused
+  F_d: {policy: frontier, target: recogniser, recogniser: picked, label: "Map + frontier planner, FT detector (P*'s stop)"}
+  # C1 = P* + F1-med
+  M21b_w4_d_am_f1: {checkpoint: v21b, maps: true, target: recogniser, recogniser: picked, unstuck: w4, mark_drive: amark, stop_marks: f1med, label: "MapMaD v2.1b + P* + F1-med"}
+  M21bh_w4_d_am_f1: {checkpoint: v21b, maps: false, target: recogniser, recogniser: picked, unstuck: w4, mark_drive: amark, stop_marks: f1med, label: "MapMaD v2.1b, maps hidden + P* + F1-med"}
+  N_w4_d_am_f1: {policy: nomad, checkpoint: official, target: recogniser, recogniser: picked, unstuck: w4, mark_drive: amark, stop_marks: f1med, label: "NoMaD explore + P* + F1-med"}
+  F_d_f1: {policy: frontier, target: recogniser, recogniser: picked, stop_marks: f1med, label: "Frontier planner + P*'s stop + F1-med"}
+  # C2 = P* + VLM check (variant = the half-A pick, VLM_PICK.json)
+  M21b_w4_d_am_vlm: {checkpoint: v21b, maps: true, target: recogniser, recogniser: picked, unstuck: w4, mark_drive: amark, stop_check: vlm, label: "MapMaD v2.1b + P* + VLM check"}
+  M21bh_w4_d_am_vlm: {checkpoint: v21b, maps: false, target: recogniser, recogniser: picked, unstuck: w4, mark_drive: amark, stop_check: vlm, label: "MapMaD v2.1b, maps hidden + P* + VLM check"}
+  N_w4_d_am_vlm: {policy: nomad, checkpoint: official, target: recogniser, recogniser: picked, unstuck: w4, mark_drive: amark, stop_check: vlm, label: "NoMaD explore + P* + VLM check"}
+  F_d_vlm: {policy: frontier, target: recogniser, recogniser: picked, stop_check: vlm, label: "Frontier planner + P*'s stop + VLM check"}
+  # C3 = P* + F1-med + VLM check (only if C1 and C2 both pass the keep rule)
+  M21b_w4_d_am_f1vlm: {checkpoint: v21b, maps: true, target: recogniser, recogniser: picked, unstuck: w4, mark_drive: amark, stop_marks: f1med, stop_check: vlm, label: "MapMaD v2.1b + P* + F1-med + VLM check"}
+  M21bh_w4_d_am_f1vlm: {checkpoint: v21b, maps: false, target: recogniser, recogniser: picked, unstuck: w4, mark_drive: amark, stop_marks: f1med, stop_check: vlm, label: "MapMaD v2.1b, maps hidden + P* + F1-med + VLM check"}
+  N_w4_d_am_f1vlm: {policy: nomad, checkpoint: official, target: recogniser, recogniser: picked, unstuck: w4, mark_drive: amark, stop_marks: f1med, stop_check: vlm, label: "NoMaD explore + P* + F1-med + VLM check"}
+  F_d_f1vlm: {policy: frontier, target: recogniser, recogniser: picked, stop_marks: f1med, stop_check: vlm, label: "Frontier planner + P*'s stop + F1-med + VLM check"}
+  # R1 driving fallback only (no frames to replay): the network arms with V1 / V3 named
+  M21b_w4_d_am_v1: {checkpoint: v21b, maps: true, target: recogniser, recogniser: picked, unstuck: w4, mark_drive: amark, stop_check: vlm_v1, label: "R1 fallback: v2.1b + P* + VLM V1"}
+  M21bh_w4_d_am_v1: {checkpoint: v21b, maps: false, target: recogniser, recogniser: picked, unstuck: w4, mark_drive: amark, stop_check: vlm_v1, label: "R1 fallback: v2.1b hidden + P* + VLM V1"}
+  N_w4_d_am_v1: {policy: nomad, checkpoint: official, target: recogniser, recogniser: picked, unstuck: w4, mark_drive: amark, stop_check: vlm_v1, label: "R1 fallback: NoMaD + P* + VLM V1"}
+  M21b_w4_d_am_v3: {checkpoint: v21b, maps: true, target: recogniser, recogniser: picked, unstuck: w4, mark_drive: amark, stop_check: vlm_v3, label: "R1 fallback: v2.1b + P* + VLM V3"}
+  M21bh_w4_d_am_v3: {checkpoint: v21b, maps: false, target: recogniser, recogniser: picked, unstuck: w4, mark_drive: amark, stop_check: vlm_v3, label: "R1 fallback: v2.1b hidden + P* + VLM V3"}
+  N_w4_d_am_v3: {policy: nomad, checkpoint: official, target: recogniser, recogniser: picked, unstuck: w4, mark_drive: amark, stop_check: vlm_v3, label: "R1 fallback: NoMaD + P* + VLM V3"}
+
+p15a:
+  keep_gain: 0.02                     # keep rule: half B, mean over M21b, M21bh, N: correct stops >= +0.02, precision not lower
+  bootstrap: {draws: 10000, seed: 15401}
+  tie_correct: 0.01                   # R1 pick: higher correct stops on half A; < 0.01 apart -> higher precision -> V1
+  video_seed: 15001                   # the 4 VLM-reject videos are drawn with this seed
+  v3diag:                             # 15c (offline): states from 14b-3's practice runs of v3
+    runs: p14b3_v3/runs/practice
+    arms: {shown: M3_P, hidden: M3h_P}
+    states_per_mode: 1000
+    early_steps: 40                   # half of each mode's states from steps 1-40
+    seed: 15
+    behind_deg: 150.0                 # first waypoint with |bearing| > 150 deg = behind the robot
+    reading_cut: 0.5                  # masking cuts the maps-hidden behind share by >= 50 % (relative) -> "token explains"

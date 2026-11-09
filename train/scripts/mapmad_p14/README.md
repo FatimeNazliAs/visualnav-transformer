@@ -105,3 +105,26 @@ M21bh exam-B calls the budget fallback cut, unchanged (plan stage `addm`; runs a
 first reproduced one M21b + P* exam-B run byte-identically (stage `addrepro`, `p14b3_checks repro`); budget 8 GPU-h,
 hard stop 12; then `p14b3_checks fairness/contamination/rules --key addendum_*` and `p14b3_tables addendum`
 (`tables/addendum_m21bh.md`). State and logs: `p14b3_v3/addendum/` (`STATUS.md`, `driver/chain.log`).
+
+## Phase 15a · stopping without training (F1-med live + VLM check at the stop) + 15c v3 diagnosis
+
+No exam, no training. Cells on the MP3D practice set (219 eps, seed 0), arms M21b, M21bh, N (+ F): C0 = P* (network
+arms reused from `p14b2_recog/runs/detam`, F new in `runs/c0`), C1 = + F1-med (`*_f1`), C2 = + VLM check (`*_vlm`),
+C3 = both (`*_f1vlm`, only if C1 and C2 pass the keep rule). Rules `/outputs/mapmad/p15a_stop/p15a_rules.md` (+ sha256,
+copy in `mapmad/configs/`); config `mapmad/configs/p15a_stop.yaml` (DRY: `p15a_dry.yaml`). Outputs
+`/mnt/shared_disk/nazli/nomad_outputs/mapmad/p15a_stop/` (`STATUS.md`, `phase15a_log.md`, `checks/` (p15_0.md,
+frames, reproduction, bench_replay, det_*), `vlm/` (replay, pick, caches), `VLM_PICK.json`, `runs/{c0,c1_f1med,c2_vlm,
+c3_both}`, `v3diag/`, `tables/`, `driver/`).
+
+| Script | What it does |
+|---|---|
+| `launch_p15a.sh [dry]` | starts screens `p15a_chain` + `p15a_chain_watch` and `p15a_gpuwatch` if not running |
+| `run_p15a_chain.sh` | pre-flight (rules / weights sha256 incl. Qwen3-VL files, contamination) → D0 C0 reproduction + replay-bench refactor check → R1 VLM variant by replay on half A → C0's F + D1 (C1) → determinism (C2, cache off/off/on) → D2 (network arms first, then F) → D3 if both keep → X1 15c → fairness, contamination, sha256 after, tables |
+| `p14_plan.py` | picks `run_plan_p15a.P15aPlan` for `p15a_*` configs (stages repro, c0f, c1, c2, c3, det, r1drive) |
+
+Tools: Habitat side `mapmad_sim/stop_check.py` (the VLM check), `mark_projection.med_cells` (F1-med, one function for
+the replay bench and live driving), `search_v2.SearchMap.stop_fusion`, `run_plan_p15a.py`, `mapmad/scripts/
+p15a_vlm_replay.py` (R1), `p15a_v3_states.py` (15c pictures); `mapmad_recog.server --clients N` (one VLM server per
+GPU); `run_p13_pairs.sh` `VLM=qwen3vl`. NoMaD side `closed_loop/p15a_tables.py` (frames, pick, cells), `p15a_checks.py`
+(repro, bench, det, fairness, contamination, sha), `p15a_v3diag.py` (15c), `frontier_policy.VlmSteer`. Never edit
+`run_p15a_chain.sh` while a chain runs (bash reads the file as it goes).

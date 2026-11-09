@@ -99,6 +99,10 @@ class SearchMap:
         self.last_dets: List[Any] = []  # Phase 13: the recogniser's detections of this frame (boxes + scores, logged)
         self.last_cells: Optional[Any] = None  # Phase 14a: this frame's target_layer.FrameCells (stop evidence)
         self.bump_log: List[Any] = []  # Phase 14a: (frame, x, y) of every bumped cell (stop evidence, 14.3 maps)
+        # Phase 15a F1-med (`stop_med_d`, recogniser source only): a third fusion "stop" drawn with F1-med marks
+        # (recogniser.frame_scores with med_d) feeds the stop module only (rule value, A-mark, VLM check); the
+        # network's layer ("noisy") is unchanged. None = no third fusion (every earlier phase).
+        self.stop_med_d: Optional[float] = None
 
     # --- frame t --------------------------------------------------------------------------------------------------
     def add_frame(self, robot: Any, obs: Dict[str, np.ndarray]) -> int:
@@ -122,6 +126,11 @@ class SearchMap:
             noisy = recogniser_scores(dets, cells, depth.shape)
             self.n_dets = len(dets)
             self.last_dets = dets
+            if self.stop_med_d is not None:  # Phase 15a F1-med: the stop module's own marks
+                if "stop" not in self.fusions:
+                    self.fusions["stop"] = TargetFusion(self.fmap.shape)
+                self.fusions["stop"].update(t, cells.view, recogniser_scores(dets, cells, depth.shape, depth,
+                                                                             self.stop_med_d))
         elif self.source == "none":  # no target layer at all (no false marks either)
             noisy, self.n_dets = {}, 0
         self.fusions["clean"].update(t, cells.view, sc.clean)
@@ -135,6 +144,12 @@ class SearchMap:
         if self.rec is not None:
             self._record_frame(robot, obs, sc, new_seen)
         return t
+
+    @property
+    def stop_fusion(self) -> TargetFusion:
+        """The fusion the stop module reads: "stop" (Phase 15a F1-med) when it exists, else "noisy" (P*)."""
+        f = self.fusions.get("stop")
+        return f if f is not None else self.fusions["noisy"]
 
     def layers(self) -> Dict[str, np.ndarray]:
         """Whole-storey layers now: obstacle, explored, frontier (bool), noisy target (float32)."""

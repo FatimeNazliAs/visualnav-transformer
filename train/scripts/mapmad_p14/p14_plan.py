@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Phase 14a (and 14b-3: configs p14b3_*) run plan, host side: a command line over mapmad_sim/run_plan_p14.py for the chain's bash.
+"""Phase 14a (and 14b-3 / 15a: configs p14b3_* / p15a_*) run plan, host side: a command line over mapmad_sim/run_plan_p14.py for the chain's bash.
 
     python3 p14_plan.py <config> calls <stage>     # one line per call: label|subdir|set|recog|seeds|arms|runs|episodes
     python3 p14_plan.py <config> total <stage>     # runs of the stage
@@ -13,7 +13,7 @@ REPO = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 sys.path.insert(0, os.path.join(REPO, "mapmad", "src"))
 
 from mapmad_sim.run_plan_p14 import P14Plan  # noqa: E402
-from mapmad_sim.run_plan_p14b3 import plan_for  # noqa: E402
+from mapmad_sim.run_plan_p15a import plan_for  # noqa: E402  (15a configs: P15aPlan; else 14b-3 / 14a)
 
 
 def line_of(plan: P14Plan, c) -> str:
@@ -25,7 +25,7 @@ def main() -> None:
     config, cmd = sys.argv[1], sys.argv[2]
     if "P14_OUTPUTS" not in os.environ:
         raise SystemExit("set P14_OUTPUTS (the mapmad outputs folder; p14_lib.sh sets it from the naz_mapmad mount)")
-    plan = plan_for(config).load(config, os.environ["P14_OUTPUTS"])  # Phase 14b-3 configs: P14b3Plan
+    plan = plan_for(config).load(config, os.environ["P14_OUTPUTS"])  # 14b-3: P14b3Plan; 15a: P15aPlan
     if cmd == "calls":
         for c in plan.calls(sys.argv[3]):
             print(line_of(plan, c))

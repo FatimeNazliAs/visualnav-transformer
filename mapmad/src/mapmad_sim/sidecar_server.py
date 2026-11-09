@@ -108,6 +108,8 @@ class SimService:
         self.itm: Optional[Any] = None  # Phase 13: search_vf.ITMSource (arm VF; kept across episodes)
         self.vf: Optional[Any] = None  # Phase 13: search_vf.VFAgent (arm VF)
         self.evidence: Optional[Any] = None  # Phase 14a: stop_evidence.EvidenceRecorder of the episode
+        self.vlm: Optional[Any] = None  # Phase 15a: stop_check.VlmCheck of the episode
+        self.vlm_source: Optional[Any] = None  # Phase 15a: stop_check.VlmSource (kept across episodes)
 
     def handle(self, msg: Dict[str, Any]) -> Dict[str, Any]:
         cmd = msg["cmd"]
@@ -129,6 +131,10 @@ class SimService:
             return self.save(msg["folder"], msg.get("meta") or {})
         if cmd == "save_evidence":
             return self.save_evidence(msg["path"])
+        if cmd == "stop_check_result":  # Phase 15a
+            if self.vlm is None:
+                raise RuntimeError("stop_check_result without a stop_check")
+            return self.vlm.result()
         raise ValueError(f"unknown command {cmd!r}")
 
     def reset(self, episode: Dict[str, Any], hfov_deg: float, goal_photo: bool, m_per_px: float,
@@ -157,7 +163,7 @@ class SimService:
         self.online_map = None
         self.search = None
         self.episode = episode
-        self.rule, self.agent, self.vf, self.evidence, self.amark = None, None, None, None, None
+        self.rule, self.agent, self.vf, self.evidence, self.amark, self.vlm = None, None, None, None, None, None
         if searching:
             from mapmad_sim.search_v2 import SearchMap, SearchSpec, instances_of
 
@@ -172,6 +178,10 @@ class SimService:
                 self.rule = RuleSpec.from_wire(sv.get("rule"))
                 if sv.get("teacher"):
                     self.agent = FrontierAgent(FrontierSpec.from_wire(sv["teacher"]))
+            if sv.get("stop_marks"):  # Phase 15a F1-med: the stop module's own marks (recogniser source only)
+                if self.search.source != "recogniser":
+                    raise ValueError("search_v2 'stop_marks' needs a recogniser target layer")
+                self.search.stop_med_d = float(sv["stop_marks"]["med_d"])
             if sv.get("vf"):
                 self.vf = self._vf_agent(sv["vf"], episode)
             if sv.get("amark"):  # Phase 14b-2 R4: drive to the mark (needs the rule value)
@@ -180,11 +190,16 @@ class SimService:
                 if self.rule is None:
                     raise ValueError("search_v2 'amark' needs 'rule' (the stop rule value)")
                 self.amark = AMarkAgent(AMarkSpec.from_wire(sv["amark"]))
+            if sv.get("stop_check"):  # Phase 15a: the VLM check at the stop (needs the rule value's settings)
+                if self.rule is None:
+                    raise ValueError("search_v2 'stop_check' needs 'rule' (the stop rule)")
+                self.vlm = self._vlm_check(sv["stop_check"], episode, prompt)
             if sv.get("log_evidence"):
                 from mapmad_sim.stop_evidence import EvidenceRecorder
 
                 self.evidence = EvidenceRecorder(self.search.fmap.shape, self.search.fmap.origin,
-                                                 self.search.spec.map_spec.resolution, episode["target"]["category_ids"])
+                                                 self.search.spec.map_spec.resolution, episode["target"]["category_ids"],
+                                                 med_d=self.search.stop_med_d)
         extra: Dict[str, Any] = {}
         if outputs.get("map") or outputs.get("grid"):  # Phase 5 online map (v1 tensor / planner grid)
             from mapmad_sim.depth_map import MapSpec
@@ -215,6 +230,32 @@ class SimService:
         t = episode["target"]
         return source, self.target_source, t.get("prompt") or PROMPTS[t["category"]]
 
+    def _vlm_check(self, wire: Dict[str, Any], episode: Dict[str, Any], prompt: Optional[str]) -> Any:
+        """Phase 15a: the episode's VLM check (stop_check.VlmCheck), its VLM connection kept across episodes."""
+        from mapmad_sim.photo_labels import PROMPTS
+        from mapmad_sim.stop_check import AnswerCache, VlmCheck, VlmSource, VlmSpec
+
+        spec = VlmSpec.from_wire(wire, self.rule)
+        if self.vlm_source is None:
+            self.vlm_source = VlmSource()
+        self.vlm_source.ensure(spec.vlm)
+        word = prompt or episode["target"].get("prompt") or PROMPTS[episode["target"]["category"]]
+        return VlmCheck(spec, self.vlm_source, AnswerCache(spec.cache_dir, spec.cache_mode), episode, word,
+                        float(self.robot.spec.hfov_deg))
+
+    def _look(self, obs: Dict[str, np.ndarray]) -> Any:
+        """Phase 15a: this frame as the VLM check keeps it (picture, view cells, detections with their stop cells)."""
+        from mapmad_sim.recogniser import detection_cells
+        from mapmad_sim.stop_check import Look
+
+        s = self.search
+        dets = []
+        for d in (s.last_dets if s.source == "recogniser" else []):
+            cells = np.sort(detection_cells(d, s.last_cells, obs["depth"].shape, obs["depth"], s.stop_med_d))
+            dets.append((float(d.score), int(d.mask.sum()) if d.mask is not None else 1, d.box, cells))
+        return Look(s.t, obs["rgb"], obs.get("semantic"), np.asarray(s.last_cells.view, np.int64), dets,
+                    np.asarray(self.robot.camera_transform()), float(self.robot.floor_y))
+
     def _vf_agent(self, wire: Dict[str, Any], episode: Dict[str, Any]) -> Any:
         """Phase 13: arm VF's agent of the episode (search_vf.VFAgent), its ITM connection kept across episodes."""
         from mapmad_sim.search_vf import ITMSource, VFAgent, VFSpec, vf_word
@@ -240,7 +281,7 @@ class SimService:
             if self.evidence is not None:
                 s = self.search
                 self.evidence.add(s.t, self.pose2d(), s.last_cells, s.last_dets if s.source == "recogniser" else [],
-                                  obs["semantic"])
+                                  obs["semantic"], depth=obs["depth"])
             out["maps"] = self.search.windows(self.pose2d())
             if self.rule is not None or self.agent is not None or self.vf is not None:
                 out.update(self.exam_outputs(obs))
@@ -254,16 +295,30 @@ class SimService:
         pose, s = self.pose2d(), self.search
         out: Dict[str, Any] = {}
         if self.rule is not None:
-            fus = s.fusions["noisy"]
+            fus = s.stop_fusion  # P*: the noisy layer; Phase 15a F1-med: the stop module's own fusion
             v, cell = rule_value(fus.value, fus.count, s.fmap.shape, s.fmap.origin, s.spec.map_spec.resolution, pose,
                                  self.rule)
             out["rule"] = {"value": v, "cell": list(cell) if cell is not None else None}
         if self.agent is not None:
             out["teacher"] = self.agent.step(s, pose)
+        own = None
+        if self.vlm is not None:  # Phase 15a: the VLM check decides before A-mark (it pauses A-mark while it steers)
+            from mapmad_sim.search_exam import own_map
+
+            own = own_map(s)
+            n_rej = len(self.vlm.rejected)
+            out["vlm"] = self.vlm.step(s.t, self._look(obs), s, own, pose)
+            if self.amark is not None:  # a rejected spot is a handled cluster for A-mark too (one memory)
+                self.amark.handled.extend(self.vlm.rejected[n_rej:])
         if self.amark is not None:
             from mapmad_sim.search_exam import own_map
 
-            out["amark"] = self.amark.step(s, own_map(s), pose, float(out["rule"]["value"]))
+            if out.get("vlm", {}).get("steer"):
+                out["amark"] = {"steer": False, "event": None, "cluster": None, "pose": [float(x) for x in pose],
+                                "paused": True}
+            else:
+                out["amark"] = self.amark.step(s, own if own is not None else own_map(s), pose,
+                                               float(out["rule"]["value"]))
         if self.vf is not None:
             from mapmad_sim.search_vf import CameraView
 
@@ -335,6 +390,9 @@ class SimService:
         if self.itm is not None:
             self.itm.close()
             self.itm = None
+        if self.vlm_source is not None:
+            self.vlm_source.close()
+            self.vlm_source = None
 
 
 def serve(listener: socket.socket, service: SimService, key: str) -> None:

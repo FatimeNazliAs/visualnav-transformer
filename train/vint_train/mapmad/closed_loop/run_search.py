@@ -131,6 +131,15 @@ class Policies:
         teacher = datagen_config(self.layout.cfg)["teacher"]
         return AMarkSteer(float(teacher["face_tolerance_deg"]), **self.limits)
 
+    def vlm(self, name: str) -> Optional[Any]:
+        """Phase 15a VLM check: arm F's steering (VlmSteer) for the steps the check turns / approaches, or None."""
+        if self.arm(name).stop_check == "none":
+            return None
+        from vint_train.mapmad.closed_loop.frontier_policy import VlmSteer
+
+        teacher = datagen_config(self.layout.cfg)["teacher"]
+        return VlmSteer(float(teacher["face_tolerance_deg"]), **self.limits)
+
     def _build_mapmad_v2(self, a: Arm) -> Policy:
         from vint_train.mapmad.closed_loop.search_policy import MapMaDV2Policy
         from vint_train.mapmad.inference_v2 import MapMaDV2Inference
@@ -183,7 +192,10 @@ class Policies:
         """Log-header fields of the arm (Phase 11 arms: exactly Phase 11's fields)."""
         a = self.arm(name)
         if a.policy in ("frontier", "vf"):
-            return {"policy_type": a.policy, "target": a.target, "recogniser": a.recogniser}
+            out = {"policy_type": a.policy, "target": a.target, "recogniser": a.recogniser}
+            if a.switches:  # Phase 15a: F's stop switches (absent = Phase 12-14b-3's header)
+                out["switches"] = a.switches
+            return out
         c = self._checkpoint(a.checkpoint)
         out = {"weights_sha256": c["sha256"], "checkpoint": c["path"], "maps": bool(a.maps)}
         if self.layout.cfg.get("policies"):  # Phase 12 configs
@@ -238,14 +250,17 @@ class Wire:
     """The per-arm server settings (search_wire.arm_wire): search_v2, extra outputs (V1's map), camera."""
 
     def __init__(self, table: ArmTable, arms: List[str], recog_host: str, recog_port: Optional[int],
-                 tau: Optional[float], itm_host: str = "naz_mapmad_recog", itm_port: Optional[int] = None) -> None:
+                 tau: Optional[float], itm_host: str = "naz_mapmad_recog", itm_port: Optional[int] = None,
+                 vlm_host: str = "naz_mapmad_recog", vlm_port: Optional[int] = None,
+                 vlm_cache: Optional[str] = None) -> None:
         recog = (recog_host, int(recog_port)) if recog_port is not None else None
         itm = (itm_host, int(itm_port)) if itm_port is not None else None
+        vlm = (vlm_host, int(vlm_port)) if vlm_port is not None else None
         self.base: Dict[str, Dict[str, Any]] = {}
         self.extra: Dict[str, Dict[str, Any]] = {}
         self.cameras: Dict[str, Dict[str, Any]] = {}
         for name in arms:
-            w = arm_wire(table, name, load_config, recog, tau, itm)
+            w = arm_wire(table, name, load_config, recog, tau, itm, vlm, vlm_cache)
             self.base[name], self.cameras[name] = w.search_v2, w.camera
             if w.extra is not None:
                 self.extra[name] = w.extra
@@ -262,6 +277,9 @@ def main() -> None:
     p.add_argument("--recog-port", type=int, help="Phase 12: this pair's recogniser sidecar")
     p.add_argument("--itm-host", default="naz_mapmad_recog")
     p.add_argument("--itm-port", type=int, help="Phase 13 arm VF: this GPU's BLIP-2 ITM server")
+    p.add_argument("--vlm-host", default="naz_mapmad_recog")
+    p.add_argument("--vlm-port", type=int, help="Phase 15a: this GPU's VLM server (stop_check arms)")
+    p.add_argument("--vlm-cache", choices=("on", "off"), help="Phase 15a: VLM answer cache mode (default: config)")
     p.add_argument("--tau", type=float, help="arm F's tau (DRY runs; else P12_DEV_CHOICES.json)")
     p.add_argument("--live-rule-tau", type=float, help="check runs only: the robot stops at the first rule value >= tau")
     p.add_argument("--shard", type=int, default=0, help="names this runner's files")
@@ -289,7 +307,8 @@ def main() -> None:
     policies = Policies(layout, torch.device("cuda"))
     for arm in args.arms:
         policies.get(arm)  # build and sha256-check every network before the first episode
-    wire = Wire(policies.table, args.arms, args.recog_host, args.recog_port, args.tau, args.itm_host, args.itm_port)
+    wire = Wire(policies.table, args.arms, args.recog_host, args.recog_port, args.tau, args.itm_host, args.itm_port,
+                args.vlm_host, args.vlm_port, args.vlm_cache)
     data_dir = mapmad_config.paths()["mapmad_data"] / cfg["rollouts"]["data_folder"] if args.save_drives else None
     tag = f"{'+'.join(args.arms)}.shard{args.shard}"
     if len(tag) > 120:
@@ -330,7 +349,9 @@ def main() -> None:
                     result, ms = run_search_episode(sim, policies.get(arm), ep, arm, run, k, seed, layout.log(arm, rid),
                                                     fingerprint, sv, wire.cameras[arm], policies.header(arm), save_dir,
                                                     wire.extra.get(arm), rec_ms, layout.dets(arm, rid),
-                                                    policies.unstuck(arm), evidence, policies.amark(arm))
+                                                    policies.unstuck(arm), evidence, policies.amark(arm),
+                                                    policies.vlm(arm),
+                                                    layout.root / "vlm_timing" / arm / f"{rid}.json")
                     break
                 except INFRA_ERRORS + (RuntimeError,) as exc:
                     if isinstance(exc, RuntimeError) and not str(exc).startswith("simulator server"):

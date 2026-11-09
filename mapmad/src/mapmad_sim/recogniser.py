@@ -152,10 +152,18 @@ def unpack(reply: Dict, shape: Tuple[int, int], score_of, min_score: float = 0.0
     return out
 
 
-def detection_cells(det: Detection, cells: FrameCells, shape: Tuple[int, int]) -> np.ndarray:
+def detection_cells(det: Detection, cells: FrameCells, shape: Tuple[int, int], depth: Optional[np.ndarray] = None,
+                    med_d: Optional[float] = None) -> np.ndarray:
     """Storey cells under a detection: its mask pixels, or its point's pixel (point models), through the frame's
-    pixel -> cell table (only pixels with depth (0, 4] m above the floor limit have a cell)."""
+    pixel -> cell table (only pixels with depth (0, 4] m above the floor limit have a cell).
+    Phase 15a F1-med (`med_d` with the frame's `depth`, masks only): only the mask pixels within med_d metres of the
+    mask's median depth (mark_projection.med_cells, the replay bench's own function)."""
     h, w = shape
+    if det.mask is not None and med_d is not None and depth is not None:
+        from mapmad_sim.mark_projection import med_cells
+
+        px = np.flatnonzero(det.mask.reshape(-1))
+        return med_cells(px, np.asarray(depth).reshape(-1), cells.pixel_cell, float(med_d)).astype(np.int64)
     if det.mask is not None:
         px = np.flatnonzero(det.mask.reshape(-1))
     elif det.point is not None:
@@ -167,9 +175,11 @@ def detection_cells(det: Detection, cells: FrameCells, shape: Tuple[int, int]) -
     return np.unique(c[c >= 0])
 
 
-def frame_scores(dets: Sequence[Detection], cells: FrameCells, shape: Tuple[int, int]) -> Dict[int, float]:
-    """Cell -> score of one frame (maximum over the detections covering the cell), as target_layer.frame_scores."""
+def frame_scores(dets: Sequence[Detection], cells: FrameCells, shape: Tuple[int, int],
+                 depth: Optional[np.ndarray] = None, med_d: Optional[float] = None) -> Dict[int, float]:
+    """Cell -> score of one frame (maximum over the detections covering the cell), as target_layer.frame_scores
+    (Phase 15a: `med_d` + `depth` = F1-med cells, detection_cells)."""
     scores: Dict[int, float] = {}
     for d in dets:
-        max_into(scores, detection_cells(d, cells, shape), float(d.score))
+        max_into(scores, detection_cells(d, cells, shape, depth, med_d), float(d.score))
     return scores

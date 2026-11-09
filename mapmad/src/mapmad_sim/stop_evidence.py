@@ -18,7 +18,7 @@ Written by the server as one compressed npz per run (`save_evidence`). Only reco
 import io
 import os
 from pathlib import Path
-from typing import Any, Dict, List, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -31,8 +31,11 @@ EVIDENCE_VERSION = 1
 class EvidenceRecorder:
     """Collects one run's per-frame evidence (module docstring)."""
 
-    def __init__(self, shape: Tuple[int, int], origin: Sequence[float], res: float, category_ids: Sequence[int]) -> None:
+    def __init__(self, shape: Tuple[int, int], origin: Sequence[float], res: float, category_ids: Sequence[int],
+                 med_d: Optional[float] = None) -> None:
         self.shape, self.origin, self.res = (int(shape[0]), int(shape[1])), np.asarray(origin, np.float64), float(res)
+        self.med_d = med_d  # Phase 15a F1-med on: each detection's stop cells too (det_stop_cells; else not written)
+        self.det_stop_cells: List[np.ndarray] = []
         self.ids = sorted(int(i) for i in category_ids)
         self.pose: List[Tuple[float, float, float]] = []
         self.view: List[np.ndarray] = []
@@ -47,8 +50,10 @@ class EvidenceRecorder:
         cx, cy = self.origin[0] + (i + 0.5) * self.res, self.origin[1] + (j + 0.5) * self.res
         return np.hypot(cx - pose[0], cy - pose[1])
 
-    def add(self, t: int, pose: Sequence[float], cells: Any, dets: Sequence[Any], semantic: np.ndarray) -> None:
-        """Frame t: pose, the frame's FrameCells, the recogniser detections drawn into the layer, the semantic picture."""
+    def add(self, t: int, pose: Sequence[float], cells: Any, dets: Sequence[Any], semantic: np.ndarray,
+            depth: Optional[np.ndarray] = None) -> None:
+        """Frame t: pose, the frame's FrameCells, the recogniser detections drawn into the layer, the semantic picture
+        (Phase 15a: with med_d set, `depth` gives each detection's F1-med stop cells as well)."""
         if t != len(self.pose):
             raise ValueError(f"evidence frame {t} out of order (expected {len(self.pose)})")
         self.pose.append((float(pose[0]), float(pose[1]), float(pose[2])))
@@ -60,6 +65,8 @@ class EvidenceRecorder:
             box = d.box if d.box is not None else (np.nan,) * 4
             self.det_rows.append((t, float(d.raw_score), float(d.score), px, *[float(v) for v in box]))
             self.det_cells.append(c.astype(np.int32))
+            if self.med_d is not None:
+                self.det_stop_cells.append(detection_cells(d, cells, hw, depth, self.med_d).astype(np.int32))
         flat = semantic.reshape(-1)
         for tb in true_boxes(semantic, self.ids):
             px_idx = np.flatnonzero(flat == tb["id"])
@@ -81,7 +88,11 @@ class EvidenceRecorder:
         det = np.asarray(self.det_rows, np.float64).reshape(-1, 8)
         tru = np.asarray(self.true_rows, np.float64).reshape(-1, 7)
         bump = np.asarray(bumps, np.float64).reshape(-1, 3)
-        return {"version": np.array(EVIDENCE_VERSION), "shape": np.asarray(self.shape, np.int64), "origin": self.origin,
+        extra: Dict[str, np.ndarray] = {}
+        if self.med_d is not None:  # Phase 15a F1-med: the stop module's cells per detection row
+            sc, sc_ptr = ragged(self.det_stop_cells)
+            extra = {"det_stop_cells": sc, "det_stop_cells_ptr": sc_ptr, "stop_med_d": np.array(float(self.med_d))}
+        return {**extra, "version": np.array(EVIDENCE_VERSION), "shape": np.asarray(self.shape, np.int64), "origin": self.origin,
                 "res": np.array(self.res), "pose": np.asarray(self.pose, np.float64).reshape(-1, 3),
                 "view": view, "view_ptr": view_ptr,
                 "det_t": det[:, 0].astype(np.int32), "det_raw": det[:, 1], "det_value": det[:, 2],

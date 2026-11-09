@@ -18,6 +18,12 @@ of that frame, search_exam.rule_value; the rule stop is judged from the log with
 `n_dets` (detections drawn into the target layer) and `house_seen` (house_seen.HouseSeen: house cells seen so far);
 the header adds `house_cells`. The recogniser's round-trip time goes to the timing file only (never into the log).
 
+Phase 15a (optional; absent = P* exactly): `vlm` (frontier_policy.VlmSteer) steers while the simulator's VLM check
+(mapmad_sim/stop_check.py) turns toward / approaches a fired cell (W4 first, then the check, then A-mark, then the
+network); step lines add `vlm` (state, event, cell, answer), the result adds `vlm_stop` (the check's stop: step, cell,
+how), `vlm_counts`, `vlm_asks` (every ask with its truth; its latency and cache use go to `vlm_timing_path`, never into the log),
+`vlm_rejected` and `vlm_steps`.
+
 Phase 14a (all optional; absent = Phase 13 exactly): `unstuck` (drive_switches.Unstuck, the W4 get-unstuck rule)
 drives instead of the policy while a manoeuvre runs (its step lines carry `policy.unstuck`; the result adds
 `unstuck_events` and `unstuck_steps`); `evidence_path` -> after the run the server writes the stop evidence npz there
@@ -62,6 +68,9 @@ class SearchSettings:
                    None if tau is None else float(tau))
 
 
+VLM_TIMING_KEYS = ("ms", "model_ms", "cached")  # Phase 15a: per-ask timing / cache use -> vlm_timing/, never the log
+
+
 class FloorMapMismatch(RuntimeError):
     """The episode was built on another floor map."""
 
@@ -82,7 +91,9 @@ def run_search_episode(sim, policy: Policy, episode: Dict[str, Any], arm: str, r
                        header_extra: Optional[Dict[str, Any]] = None, save_dir: Optional[Path] = None,
                        outputs_extra: Optional[Dict[str, Any]] = None, rec_ms: Optional[List[float]] = None,
                        dets_path: Optional[Path] = None, unstuck: Optional[Any] = None,
-                       evidence_path: Optional[Path] = None, amark: Optional[Policy] = None) -> Tuple[Dict[str, Any], List[float]]:
+                       evidence_path: Optional[Path] = None, amark: Optional[Policy] = None,
+                       vlm: Optional[Policy] = None,
+                       vlm_timing_path: Optional[Path] = None) -> Tuple[Dict[str, Any], List[float]]:
     """Drive one episode; writes log_path (and the drive to save_dir); returns (result line, policy ms per step).
     search_v2 = search_v2.search_settings(...) + {"noise_seed", "record"} (+ Phase 12 "target", "rule", "teacher");
     outputs_extra = more server outputs (V1: "map" + "map_settings"); rec_ms collects the recogniser's round trips;
@@ -98,6 +109,7 @@ def run_search_episode(sim, policy: Policy, episode: Dict[str, Any], arm: str, r
         unstuck.reset()
     unstuck_steps = 0
     amark_steps, amark_events = 0, Counter()
+    vlm_steps = 0  # Phase 15a: steps the VLM check steered (turn toward / approach the fired cell)
     frames = deque([first.rgb], maxlen=policy.context_frames)
     extras, state = first.extras, first.state
     start_vp = state["vp_geodesic_m"]
@@ -148,6 +160,13 @@ def run_search_episode(sim, policy: Policy, episode: Dict[str, Any], arm: str, r
                 if picker is not None:
                     picker.reset()
                 frame = sim.step(cmd.v, cmd.w, reverse=manoeuvre[2])
+            elif vlm is not None and (extras.get("vlm") or {}).get("steer"):  # Phase 15a: look at the spot first
+                cmd = vlm.act(Observation(frames=list(frames), goal_image=None, step=step, extras=extras))
+                vlm_steps += 1
+                picker = getattr(policy, "picker", None)
+                if picker is not None:
+                    picker.reset()
+                frame = sim.step(cmd.v, cmd.w)
             elif amark is not None and (extras.get("amark") or {}).get("steer"):  # Phase 14b-2: drive to the mark
                 cmd = amark.act(Observation(frames=list(frames), goal_image=None, step=step, extras=extras))
                 amark_steps += 1
@@ -182,6 +201,9 @@ def run_search_episode(sim, policy: Policy, episode: Dict[str, Any], arm: str, r
                 line["amark"] = {k: a.get(k) for k in ("steer", "event", "cluster")}
                 if a.get("event"):
                     amark_events[a["event"]] += 1
+            if vlm is not None and extras.get("vlm") is not None:
+                c = extras["vlm"]
+                line["vlm"] = {k: c.get(k) for k in ("steer", "state", "event", "cell", "answer", "how")}
             if exam:
                 line.update(rule_value=extras["rule"]["value"], rule_cell=extras["rule"]["cell"],
                             n_dets=state.get("n_dets"))
@@ -212,6 +234,15 @@ def run_search_episode(sim, policy: Policy, episode: Dict[str, Any], arm: str, r
             result.update(unstuck_events=len(unstuck.events), unstuck_steps=unstuck_steps)
         if amark is not None:
             result.update(amark_steps=amark_steps, amark_events=dict(sorted(amark_events.items())))
+        if vlm is not None:  # Phase 15a: the check's stop (scored offline: p12_score "vlm"), counts and every ask
+            r = sim.stop_check_result()
+            timing = [{k: a.get(k) for k in ("step", "ms", "model_ms", "cached")} for a in r["asks"]]
+            asks = [{k: v for k, v in a.items() if k not in VLM_TIMING_KEYS} for a in r["asks"]]  # no times in a log
+            result.update(vlm_stop=r["stop"], vlm_counts=r["counts"], vlm_asks=asks, vlm_rejected=r["rejected"],
+                          vlm_steps=vlm_steps)
+            if vlm_timing_path is not None:
+                vlm_timing_path.parent.mkdir(parents=True, exist_ok=True)
+                vlm_timing_path.write_text(json.dumps(timing) + "\n")
         if run.live_rule_tau is not None:
             result.update(live_rule_tau=run.live_rule_tau, rule_stop_step=rule_stop_step,
                           rule_stop_success=rule_stop_step is not None and reached(state["vp_geodesic_m"], run.success_m))

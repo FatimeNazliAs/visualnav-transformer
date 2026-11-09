@@ -95,6 +95,13 @@ def median_filter(px: np.ndarray, depth_flat: np.ndarray, d: float) -> np.ndarra
     return px[ok & (np.abs(z - med) <= d + 1e-9)]
 
 
+def med_cells(px: np.ndarray, depth_flat: np.ndarray, pixel_cell: np.ndarray, d: float) -> np.ndarray:
+    """F1-med marks of one mask: the storey cells under the mask pixels kept by `median_filter` (sorted, unique,
+    int32). The ONE F1-med code path: the 14b-1 replay bench (`project_mask`) and live driving (Phase 15a,
+    recogniser.detection_cells with `med_d`) both call it."""
+    return cells_of(median_filter(px, depth_flat, d), pixel_cell)
+
+
 def erode(mask: np.ndarray, k: int) -> np.ndarray:
     """The (H, W) bool mask eroded k times by a 3 x 3 kernel (OpenCV; pixels outside the picture count as set, as
     cv2.erode's default border)."""
@@ -197,7 +204,7 @@ def project_mask(mask: np.ndarray, box: Optional[Sequence[float]], geo: FrameGeo
     px = np.flatnonzero(mask.reshape(-1))
     cells = {"base": cells_of(px, geo.pixel_cell)}
     for d in spec.med_d:
-        cells[med_name(d)] = cells_of(median_filter(px, dflat, d), geo.pixel_cell)
+        cells[med_name(d)] = med_cells(px, dflat, geo.pixel_cell, d)
     tent, cdep = {}, {}
     offset = outer_third(box, w)
     for k in spec.erode_k:

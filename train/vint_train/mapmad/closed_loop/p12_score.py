@@ -21,6 +21,8 @@ One run = one log of max_steps steps (no stop); two scores (block item 4):
   steps from first sight to the stop (oracle or rule).
 - success@500 (both stops); collisions; stuck streaks (>= 100 consecutive collision steps); house seen at 250 / 500 /
   1,000 steps (share of house cells, house_seen.py); redundancy = 1 - distinct 0.5 m cells / 0.5 m cell entries.
+Phase 15a: a run with the VLM check (result line `vlm_stop` = {step, cell, how} or null) gets out["vlm"], the same
+fields as one rule entry, judged at the check's stop step and cell (no stop = a failure).
 tau grid (block item 4): 0.30, 0.35, ..., 0.95; the headline arm + YOLOE on the dev set (3 seeds) is scored at every
 tau from the same logs; tau = the highest rule-stop success (mean over episodes of the seed mean), tie -> higher tau.
 Headline (block item 1): Delta(c) = success(maps) - success(maps hidden) on the dev set (maps = Phase 11's runs, hidden
@@ -116,6 +118,24 @@ def score_log(log: List[Dict[str, Any]], taus: Sequence[float] = TAU_GRID, succe
                          approach_steps=None, vp_at_stop=None, stop_minus_sight=None)
             rule[f"{tau:.2f}"] = r
         out["rule"] = rule
+    res = log[-1] if log and log[-1].get("kind") == "result" else {}
+    if "vlm_stop" in res:  # Phase 15a: the VLM check's stop (step, cell) judged exactly as a rule stop
+        vs = res["vlm_stop"]
+        t = None if vs is None else int(vs["step"])
+        r = {"step": t, "stopped": t is not None, "how": None if vs is None else vs.get("how")}
+        if t is not None:
+            ok = inzone[t]
+            cell = vs["cell"]
+            insts = head.get("instances") or []
+            r.update(success=bool(ok), spl=spl(ok, shortest, path[t]), success_at=bool(ok and t <= at),
+                     wrong_object=bool(insts) and cell is not None and min(box_distance_2d(cell, i) for i in insts) > wrong_m,
+                     near_miss=(not ok) and vp[t] is not None and vp[t] <= success_m + near_m,
+                     approach_steps=(t - seen) if (seen is not None and t >= seen) else None,
+                     vp_at_stop=vp[t], stop_minus_sight=(t - seen) if seen is not None else None)
+        else:
+            r.update(success=False, spl=0.0, success_at=False, wrong_object=False, near_miss=False,
+                     approach_steps=None, vp_at_stop=None, stop_minus_sight=None)
+        out["vlm"] = r
     if steps and "house_seen" in steps[0]:
         cells = max(int(head.get("house_cells") or 0), 1)
         hs = [s["house_seen"] for s in steps]

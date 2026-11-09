@@ -103,7 +103,7 @@ class AMarkAgent:
 
     def step(self, search: Any, own: OwnMap, pose: Tuple[float, float, float], rule_value: float) -> Dict[str, Any]:
         """This step's A-mark output (module docstring)."""
-        fus = search.fusions["noisy"]
+        fus = getattr(search, "stop_fusion", None) or search.fusions["noisy"]  # P*: noisy; 15a F1-med: the stop fusion
         shape, origin, res = search.fmap.shape, search.fmap.origin, own.res
         event = None
         if self.active is None:

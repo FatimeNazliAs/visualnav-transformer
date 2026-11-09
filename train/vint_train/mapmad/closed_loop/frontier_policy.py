@@ -82,3 +82,18 @@ class AMarkSteer(FrontierPolicy):
                                       extras={"teacher": {**d, "mark": d.get("cluster")}}))
         cmd.info = {"amark": cmd.info.get("mode"), **{k: v for k, v in cmd.info.items() if k != "mode"}}
         return cmd
+
+
+class VlmSteer(FrontierPolicy):
+    """Phase 15a VLM check at the stop (mapmad_sim.stop_check.VlmCheck decides on the simulator side): FrontierPolicy's
+    steering on obs.extras["vlm"] while the check turns toward the fired cell or approaches it; the step log's policy
+    info is {"vlm": mode, ...}."""
+
+    name = "vlm_check"
+
+    def act(self, obs: Observation) -> Command:
+        d = obs.extras["vlm"]
+        cmd = super().act(Observation(frames=obs.frames, goal_image=None, step=obs.step,
+                                      extras={"teacher": {**d, "mark": d.get("cell")}}))
+        cmd.info = {"vlm": cmd.info.get("mode"), **{k: v for k, v in cmd.info.items() if k != "mode"}}
+        return cmd
