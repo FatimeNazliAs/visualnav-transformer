@@ -36,9 +36,11 @@ _V: Dict[str, Any] = {}
 
 
 def no_vlm_wire(fn):
-    """arm_wire without the stop_check block: the replay shows the logged answers, it never asks the VLM again."""
+    """arm_wire without the stop_check block: the replay shows the logged answers, it never asks the VLM again.
+    arm_wire refuses a VLM arm without a server address, so a placeholder one is passed; the block that holds it is
+    dropped right after, so nothing ever connects to it."""
     def wrapped(*a, **k):
-        w = fn(*a, **k)
+        w = fn(*a, **{**k, "vlm": k.get("vlm") or ("unused", 0)})
         sv = {key: v for key, v in w.search_v2.items() if key != "stop_check"}
         return type(w)(sv, w.extra, w.camera)
     return wrapped
