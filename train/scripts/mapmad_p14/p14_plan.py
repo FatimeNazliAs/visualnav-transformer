@@ -13,7 +13,7 @@ REPO = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 sys.path.insert(0, os.path.join(REPO, "mapmad", "src"))
 
 from mapmad_sim.run_plan_p14 import P14Plan  # noqa: E402
-from mapmad_sim.run_plan_p15a import plan_for  # noqa: E402  (15a configs: P15aPlan; else 14b-3 / 14a)
+from mapmad_sim.run_plan_p15b import plan_for  # noqa: E402  (15b: P15bPlan; 15a: P15aPlan; else 14b-3 / 14a)
 
 
 def line_of(plan: P14Plan, c) -> str:

@@ -10,6 +10,7 @@ CONFIG_DIR = Path(__file__).resolve().parents[2] / "configs"
 SPLITS = ("minival", "val", "train")
 MP3D_SPLIT = "mp3d"  # Phase 13: every MP3D home runs with split "mp3d" and home = its scene id (e.g. "2azQ1b91cZZ")
 MP3D_DATASET_CONFIG = CONFIG_DIR / "mp3d.scene_dataset_config.json"  # habitat-starter's: semantic frames line up
+HSSD_SPLIT = "hssd"  # Phase 15b: every HSSD scene runs with split "hssd" and home = its scene id (e.g. "102344022")
 
 
 def load_yaml(path: Path) -> Dict[str, Any]:
@@ -60,6 +61,11 @@ def hm3d_sim_settings(split: str, home: str, scenes: Optional[Path] = None, **se
                        scene_dataset_config=str(hm3d_scene_dataset_config(split, scenes)), **settings)
 
 
+def hssd_dataset_config() -> Path:
+    """Phase 15b: hssd-hab's own scene dataset config (paths.yaml `hssd_scenes`, the read-only download)."""
+    return paths()["hssd_scenes"] / "hssd-hab.scene_dataset_config.json"
+
+
 def is_mp3d(split: str) -> bool:
     return split == MP3D_SPLIT
 
@@ -80,6 +86,13 @@ def sim_settings(split: str, home: str, **settings: Any):
     habitat-starter's mp3d.scene_dataset_config.json (without it the semantic picture does not line up with the
     colour and depth pictures: Phase 13 check, 161 of 162 official view points see their goal with it, 10 without).
     The shipped MP3D .navmesh is never used: LimoSim always rebuilds the floor map for LIMO."""
+    if split == HSSD_SPLIT:  # Phase 15b: HSSD (dev pool only; the exam guard refuses exam-pool scenes)
+        from habitat_starter import SimSettings
+
+        from mapmad_sim.exam_guard import check_scene
+
+        check_scene(split, home)
+        return SimSettings(scene=home, scene_dataset_config=str(hssd_dataset_config()), **settings)
     if not is_mp3d(split):
         return hm3d_sim_settings(split, home, **settings)
     from habitat_starter import SimSettings

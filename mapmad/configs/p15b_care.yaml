@@ -1,0 +1,34 @@
+# Phase 15b · CARE depth steering + preparation (budget ledger, GPU policy, HSSD episodes)
+# (kickoff ~/projects/nomad-mapmad/.p15b_kickoff.md v1.0; rules frozen in /outputs/mapmad/p15b_care/p15b_rules.md +
+# .sha256, copy in configs/p15b_rules.md). Extends 15a (practice set, P* arms, harness numbers).
+# P* = v2.1b + FT YOLOE (0.05) + A-mark + W4 + today's rule at tau 0.45 (key rule["0.45"]), path 0; F1-med and the VLM
+# check stay OFF. E1 = P* + CARE (network arms only). No exam set exists in this config (HM3D exam, MP3D exam B and
+# the HSSD exam pool are never rendered; the HSSD dev set lives in p15b_hssd.yaml, H3 only).
+extends: p15a_stop.yaml
+out_dir: p15b_care
+seed: 15
+
+switches:
+  care:                               # kickoff §3.3; CARE code github.com/airlab-sogang/CARE @ fc916451 (2025-08-18)
+    sensor:                           # simulator side (mapmad_sim/care_sensor.py): current depth frame only
+      range_m: 1.2                    # kickoff range = CARE tau_z of its TurtleBot4 profile (proximity_threshold)
+      column_m: 0.05                  # kickoff cell: one obstacle (nearest) per 0.05 m lateral column
+      margin_m: 0.2                   # CARE depth offset (safety_margin) of the tau_z = 1.2 m profile
+      band_m: [0.05, 0.55]            # obstacle heights above the real floor (our map's obstacle band; paper's ε filter keeps the floor)
+    steer:                            # policy side (closed_loop/care.py)
+      influence_m: 1.0                # code: compute_repulsive_force(influence_range=1.0)
+      clip_deg: 45.0                  # paper Table 6 / code: +-pi/4
+      fov_deg: 30.0                   # paper Table 6 / code: Safe-FOV np.deg2rad(30)
+
+arms:                                 # E1 = P* + CARE (the C0 network arms with care on); F is not run (own planner)
+  M21b_w4_d_am_care: {checkpoint: v21b, maps: true, target: recogniser, recogniser: picked, unstuck: w4, mark_drive: amark, care: care, label: "MapMaD v2.1b + P* + CARE"}
+  M21bh_w4_d_am_care: {checkpoint: v21b, maps: false, target: recogniser, recogniser: picked, unstuck: w4, mark_drive: amark, care: care, label: "MapMaD v2.1b, maps hidden + P* + CARE"}
+  N_w4_d_am_care: {policy: nomad, checkpoint: official, target: recogniser, recogniser: picked, unstuck: w4, mark_drive: amark, care: care, label: "NoMaD explore + P* + CARE"}
+
+p15b:
+  keep_gain: 0.02                     # keep rule: half B, mean M21b, M21bh, N: correct stops >= +0.02 AND precision not lower
+  bootstrap: {draws: 10000, seed: 15504}         # 15501-15503 are the HSSD seeds; 15504 = next free
+  video_seed: 15601                   # 3 largest collision changes + 3 largest correct-stop changes, ties by this seed
+  oscillation_share: 0.30             # DRY report: Safe-FOV in-place turns > 30 % of network steps -> reported (no tuning)
+  c0_f: p15a_stop/runs/c0             # C0's F runs (15a, below <outputs>; reference only, no new F runs)
+  budgets_gpu_h: {D0: 0.5, E1: 6.0, H3: 2.0}   # ledger steps (kickoff §4); the row-8 determinism runs count in E1

@@ -1,0 +1,31 @@
+# Phase 15b GPU policy (kickoff §3.2; 15a architecture scan item 1): ONE file read by the GPU watcher
+# (train/scripts/mapmad_p10/gpu_watch.py), the placer (gpu_place.py) and the chain (run_p15b_chain.sh). The chain copies
+# it to <out_dir>/driver/gpu_policy.yaml at its first start and logs that file (sha256 + content) at every launch;
+# the copy is what every process reads (MAPMAD_GPU_POLICY).
+version: 1
+owner_env: MAPMAD_P13_OWNER        # the environment variable that marks our processes (chain / twin)
+
+free_rule:                         # normal free rule restored (15a loosened it on Naz's instructions)
+  check_s: 300                     # one check every 5 min
+  free_checks: 4                   # 4 consecutive checks with no other user's process = 20 min
+  recent_s: 3600                   # busy while another user had an active compute process there in the last 60 min
+  live_check: true                 # plus a live nvidia-smi right before every start
+
+tolerated_services:                # shared services that are never touched and not "busy" while idle
+  users: [ollama]                  # emir's ollama llama-server (container romantic_mccarthy)
+  idle_util_pct: 10                # a GPU holding only a tolerated service (none of ours) is busy at a check while its
+                                   # utilisation is above this (the service is working = an active job; the 60-min
+                                   # window is NOT applied to it, the 4 x 5 min streak is)
+  headroom_mib: 5120               # free VRAM kept next to them on every GPU we use (>= 5 GB)
+
+placement:
+  pairs_per_gpu: 4                 # (simulator + runner) pairs per GPU, before the memory cap below
+  pair_mib: 2600                   # VRAM of one pair (Habitat sim + NoMaD runner), measured in the Phase 15b DRY
+  yoloe_mib: 1700                  # one YOLOE server per GPU, measured in the Phase 15b DRY
+  own_headroom_mib: 2048           # our own ~2 GB headroom (kickoff §5) on top of headroom_mib
+  koray: {user: koray, max_workers: 8}   # Koray active -> his GPU untouched, <= 8 workers
+
+oom:                               # a CUDA out-of-memory crash caused by a growing service
+  trash: true                      # crash record -> _trash/<label>_oom_<time>/, never deleted
+  rerun_once: true                 # that run runs once more; an OOM crash on its re-run counts as a crash
+  pairs_down: 1                    # pairs per GPU lowered by 1 after each OOM batch (floor 1)

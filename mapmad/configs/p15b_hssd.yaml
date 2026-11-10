@@ -1,0 +1,25 @@
+# Phase 15b HSSD preparation (H2 episodes, H3 domain-shift check; p15b_rules.md §8). Extends the E1 config so the
+# arms, checkpoints, recogniser and P* switches are the same; out_dir stays p15b_care (hssd/ inside it).
+# The exam pool is NEVER a set here: only the dev set (hssd/dev/episodes.json) is driven / rendered (H3).
+extends: p15b_care.yaml
+
+hssd:
+  rules:
+    view_points: {radius_m: 1.0, grid_m: 0.1, snap_m: 0.05, below_m: 2.0, min_pixels: 1}  # exam B's (p13_claim.yaml); min_pixels unused (no render)
+    same_storey_dy_m: 0.5
+    visible_m: 4.0                    # instance_visible proxy: a view point <= 4 m with a floor-clear straight line
+    line_stop_m: 0.6                  # view-point line test: floor-clear until 0.6 m from the box
+    line_tol_m: 0.05
+    camera_min_visible_m: 0.05        # rules v2: a view point must see >= 5 cm of the box's height (pin025 vertical view)
+    distance_m: [3.0, 15.0]
+  pools:
+    exam: {id_prefix: p15he, candidates_per_scene: 60, candidate_seed: 15501, total: 300, per_scene: 10, draw_seed: 15501}
+    dev: {id_prefix: p15hd, candidates_per_scene: 30, candidate_seed: 15502, total: 120, per_scene: 2, draw_seed: 15502}
+  h3:
+    frames: 2000
+    frame_seed: 15503
+    smoke_episodes: 20                # the first 20 dev episodes (file order), M21b + P*
+    smoke_arm: M21b_w4_d_am
+
+sets:
+  hssd_dev: {folder: hssd/dev, seed_salt: mapmad-p15hd}   # H3 smoke drive only (dev pool)

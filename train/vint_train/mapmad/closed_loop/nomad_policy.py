@@ -14,6 +14,9 @@ Frame queue (deployment `callback_obs`): append the newest picture, drop the old
 padding: until 4 pictures exist, deployment publishes no waypoint and the robot stands (here: (0, 0)).
 Phase 14a `picker` (drive_switches.StickPicker, arm `pick: stick`; None = sample_index every step, as before): picks
 the sample among the 8 drawn; the step info then adds `sample`.
+Phase 15b `care` (closed_loop/care.CareDriver, arm `care: care`; None = unchanged): every sampled path is rotated away
+from the simulator's obstacle points before the waypoint is chosen, and Safe-FOV zeroes v after the controller; the
+step info then adds `care` {n, rot_deg, force, fov}.
 """
 
 import random
@@ -67,6 +70,7 @@ class NomadPolicy(Policy):
     log_all_samples = False  # True: every step's info also carries all sampled paths (`paths_all_m`, report only)
     picker = None  # Phase 14a A1: drive_switches.StickPicker (None = sample_index)
     reverse = None  # Phase 14b-3: ReverseSpec (None = NoMaD's controller, never backward)
+    care = None  # Phase 15b: closed_loop/care.CareDriver (None = no CARE)
 
     def __init__(self, weights: str, cfg: Dict[str, Any], device: torch.device, num_samples: int = 8,
                  sample_index: int = 0, waypoint_index: int = 2, max_v: float = 0.2, max_w: float = 0.4,
@@ -145,6 +149,9 @@ class NomadPolicy(Policy):
             return Command(0.0, 0.0, {"waiting_for_frames": len(obs.frames)})
         paths = self.sample_paths(obs)
         scale = self.metres_per_unit if self.cfg["normalize"] else 1.0
+        care_rec = None
+        if self.care is not None:  # Phase 15b: CARE rotates every sampled path away from nearby obstacles
+            paths, care_rec = self.care.paths(paths, scale, obs.extras)
         k = self.sample_index if self.picker is None else self.picker.pick(paths.astype(np.float64) * scale, obs.step)
         waypoint = paths[k][self.waypoint_index].astype(np.float64)
         if self.cfg["normalize"]:
@@ -154,8 +161,13 @@ class NomadPolicy(Policy):
             v, w = self.reverse.command(waypoint, self.max_w, 1.0 / self.rate_hz)
         else:
             v, w = pd_controller(waypoint, self.max_v, self.max_w, 1.0 / self.rate_hz)
+        care_info = None
+        if care_rec is not None:  # Phase 15b Safe-FOV (never with reverse: the arm table refuses the pair)
+            v, w, care_info = self.care.command(v, w, waypoint, care_rec, k)
         info = {"waypoint_m": [float(waypoint[0]), float(waypoint[1])],
                 "path_m": (paths[k] * self.metres_per_unit).round(4).tolist()}
+        if care_info is not None:
+            info["care"] = care_info
         if backward:
             info["reverse"] = True
         if self.picker is not None:

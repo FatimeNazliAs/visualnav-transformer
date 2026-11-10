@@ -164,6 +164,7 @@ class SimService:
         self.search = None
         self.episode = episode
         self.rule, self.agent, self.vf, self.evidence, self.amark, self.vlm = None, None, None, None, None, None
+        self.care = None  # Phase 15b CARE: the obstacle points of every frame (care_sensor.py)
         if searching:
             from mapmad_sim.search_v2 import SearchMap, SearchSpec, instances_of
 
@@ -194,6 +195,10 @@ class SimService:
                 if self.rule is None:
                     raise ValueError("search_v2 'stop_check' needs 'rule' (the stop rule)")
                 self.vlm = self._vlm_check(sv["stop_check"], episode, prompt)
+            if sv.get("care"):  # Phase 15b: CARE's local obstacle points from the current depth frame only
+                from mapmad_sim.care_sensor import CareSensorSpec
+
+                self.care = CareSensorSpec.from_wire(sv["care"])
             if sv.get("log_evidence"):
                 from mapmad_sim.stop_evidence import EvidenceRecorder
 
@@ -283,6 +288,11 @@ class SimService:
                 self.evidence.add(s.t, self.pose2d(), s.last_cells, s.last_dets if s.source == "recogniser" else [],
                                   obs["semantic"], depth=obs["depth"])
             out["maps"] = self.search.windows(self.pose2d())
+            if self.care is not None:  # Phase 15b (absent when the switch is off: replies unchanged)
+                from mapmad_sim.care_sensor import obstacle_points
+
+                out["care"] = {"points": obstacle_points(obs["depth"], float(self.robot.spec.hfov_deg),
+                                                         self.robot.camera_transform(), self.robot.floor_y, self.care)}
             if self.rule is not None or self.agent is not None or self.vf is not None:
                 out.update(self.exam_outputs(obs))
         return out

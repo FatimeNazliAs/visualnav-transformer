@@ -128,3 +128,30 @@ p15a_vlm_replay.py` (R1), `p15a_v3_states.py` (15c pictures); `mapmad_recog.serv
 GPU); `run_p13_pairs.sh` `VLM=qwen3vl`. NoMaD side `closed_loop/p15a_tables.py` (frames, pick, cells), `p15a_checks.py`
 (repro, bench, det, fairness, contamination, sha), `p15a_v3diag.py` (15c), `frontier_policy.VlmSteer`. Never edit
 `run_p15a_chain.sh` while a chain runs (bash reads the file as it goes).
+
+## Phase 15b · CARE depth steering + preparation (budget ledger, GPU policy, HSSD episodes)
+
+No exam, no training. E1 = P* + CARE (`*_care`, `runs/e1_care`) on the MP3D practice set (219 eps, seed 0), arms
+M21b, M21bh, N; C0 = P* (network arms `p14b2_recog/runs/detam` after a byte-identical reproduction, F `p15a_stop/runs/c0`).
+Rules `/outputs/mapmad/p15b_care/p15b_rules.md` (+ sha256, copy in `mapmad/configs/`); configs `p15b_care.yaml`
+(DRY `p15b_dry.yaml`), `p15b_hssd.yaml` (H2 / H3), GPU policy `p15b_gpu_policy.yaml`, HSSD pools + guard
+`hssd_exam_guard.json`. Outputs `/mnt/shared_disk/nazli/nomad_outputs/mapmad/p15b_care/` (`STATUS.md`,
+`phase15b_log.md`, `driver/` (`budget.json`, `gpu_policy.yaml`, `chain.log`, `hssd.log`), `checks/`, `runs/e1_care`,
+`tables/` (`cells.md`, `symptoms.md`, `video_pick.json`), `hssd/` (`access.md`, `pools.md`, `exam/` read-only, `dev/`,
+`domain_shift.md`, `status.json`), `videos/`, `_trash/`).
+
+| Script | What it does |
+|---|---|
+| `launch_p15b.sh [dry\|hssd]` | starts screens `p15b_chain` (or `p15b_dry` / `p15b_hssd`) + `_watch`, and `p15b_gpuwatch` (watcher reading the policy file) if not running |
+| `run_p15b_chain.sh` | pre-flight (rules sha256, policy logged, ledger steps, pytest records, weights sha256, contamination) → D0 reproduction per usable GPU → determinism (E1 twice, one GPU) → E1 (ledger-counted, OOM triage) → fairness, contamination, sha256 after, ledger check, tables, G15b draft |
+| `run_p15b_hssd.sh` | H1 verify pass (sha256 list) → H2 geometry of every pool scene + frozen exam (read-only) / dev sets → H3 after E1: 2,000 dev frames scored with the FT detector + 20-episode smoke drive → `hssd/status.json` |
+| `p15b_oom.py` | OOM crash records → `_trash/oom_<date>/` once (the run runs again); repeats count as crashes |
+| `../mapmad_p10/budget_ledger.py` | the step ledger (GPU-minutes per step across relaunches; `check` exits 4 above 1.5x) |
+| `../mapmad_p10/gpu_policy.py` | the one GPU policy file (free rule, tolerated idle services, headroom, pairs that fit, OOM rule) |
+
+`p14_lib.sh closed_loop` (optional, unset = as before): `LEDGER_FILE` + `LEDGER_STEP` (ledger entries + the ledger's
+1.5x stop), `MAPMAD_GPU_POLICY` (pairs per GPU = what fits), `CL_ONLY_GPUS` (reproduced GPUs only). Tools: Habitat side
+`mapmad_sim/care_sensor.py` (CARE obstacle points), `exam_guard.py`, `hssd_set.py`, `run_plan_p15b.py`,
+`mapmad/scripts/p15b_hssd_download.py`, `p15b_hssd_episodes.py`, `p15b_hssd_h3.py`; NoMaD side `closed_loop/care.py`
+(repulsion, rotation, Safe-FOV; `NomadPolicy.care`), `p15b_symptoms.py`, `p15b_checks.py`, `p15b_tables.py`.
+Never edit a chain script while its screen runs.

@@ -105,6 +105,10 @@ class Policies:
 
                 st = self.layout.cfg["switches"]["stick"]
                 pol.picker = StickPicker(float(st["rho"]), int(st["reset_every"]), 1.0 / self.limits["rate_hz"])
+            if a.care == "care":  # Phase 15b: CARE on the network's waypoints
+                from vint_train.mapmad.closed_loop.care import care_driver
+
+                pol.care = care_driver(self.layout.cfg["switches"]["care"]["steer"])
             if a.reverse == "behind":  # Phase 14b-3: v3's controller
                 from vint_train.mapmad.closed_loop.deployment import ReverseSpec
 
@@ -295,6 +299,9 @@ def main() -> None:
     layout = RunLayout.load(args.config, subdir=args.subdir)
     cfg = layout.cfg
     episodes, fingerprint = load_episodes(set_file(layout, args.set))
+    from mapmad_sim.exam_guard import check_set  # Phase 15b: never a run on the frozen HSSD exam set / pool
+
+    check_set(fingerprint, episodes)
     if len({e["episode_id"] for e in episodes}) != len(episodes):
         raise SystemExit(f"{args.set}: duplicate episode ids")
     if args.episodes:

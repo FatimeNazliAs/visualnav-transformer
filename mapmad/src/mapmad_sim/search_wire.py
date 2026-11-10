@@ -121,6 +121,8 @@ def arm_wire(table: ArmTable, name: str, train_config: Callable[[str], Dict[str,
                                     "threshold": float(r["threshold"]), "p99": float(r["p99"]), "vlm": bool(r["vlm"])}
         sv["target"] = target
         sv.update(stop_wire(table, name, dg, vlm, vlm_cache))  # Phase 15a ({} for every earlier arm)
+        if a.care == "care":  # Phase 15b: the simulator sends CARE's obstacle points of every frame
+            sv["care"] = dict(cfg["switches"]["care"]["sensor"])
         if a.mark_drive == "amark":  # Phase 14b-2 R4: drive to an accepted cluster at the stop rule's tau
             am = cfg["switches"]["amark"]
             sv["amark"] = {"spec": dg["teacher"], "tau": float(table.choices()["tau"]),

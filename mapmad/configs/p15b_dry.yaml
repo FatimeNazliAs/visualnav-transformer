@@ -1,0 +1,11 @@
+# Phase 15b DRY (Part 1 only, never results): p15b_care.yaml with its own output folder and short runs.
+extends: p15b_care.yaml
+out_dir: p15b_dry/chain
+
+run:
+  max_steps: 300                      # DRY only: short runs (the real cells drive 1,000 steps)
+
+sets:                                 # out_dir is two levels deep here: the set paths one level more up
+  p13d: {folder: ../../p13_claim/dev_set}
+  p14d: {folder: ../../p14a_finish/sets/p14d}
+  practice: {file: ../../p14a_finish/sets/practice.json}

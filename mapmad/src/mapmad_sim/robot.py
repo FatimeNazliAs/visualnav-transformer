@@ -132,6 +132,33 @@ def navmesh_settings(navmesh: Dict[str, Any]) -> Any:
     return s
 
 
+def floor_map_navmesh(split: str, navmesh: Dict[str, Any]) -> Dict[str, Any]:
+    """The navmesh block a home's LIMO floor map is built with: robot_limo.yaml's, except that HSSD (Phase 15b) keeps
+    its furniture as separate static objects, so they must be part of the floor map (include_static_objects); every
+    other split: unchanged."""
+    nav = dict(navmesh)
+    if split == "hssd":
+        nav["include_static_objects"] = True
+    return nav
+
+
+def hssd_semantic_id(object_id: int) -> int:
+    """The semantic-sensor value of an HSSD object instance (Phase 15b): its object id + 1 (0 = stage / nothing)."""
+    return int(object_id) + 1
+
+
+def hssd_instance_semantics(sim: Any) -> int:
+    """Give every rigid object of a loaded HSSD scene its own semantic id (hssd_semantic_id), so the semantic sensor
+    shows instances, as HM3D's does (an episode's target.category_ids = the ids of every instance of its category).
+    HSSD's own per-template class ids are not used: they are inconsistent (a chair can be 'seat' or 'arcade_game').
+    Returns the number of objects relabelled."""
+    rom = sim.get_rigid_object_manager()
+    objs = rom.get_objects_by_handle_substring("")
+    for obj in objs.values():
+        obj.semantic_id = hssd_semantic_id(obj.object_id)
+    return len(objs)
+
+
 def navmesh_sha256(pathfinder: Any) -> str:
     """Fingerprint of a navmesh: sha256 of its triangle vertices (float32, in order)."""
     import hashlib
@@ -176,9 +203,11 @@ class LimoSim:
         self.sim = habitat_sim.Simulator(cfg)
         self.sim.initialize_agent(0)
         self.sim.seed(seed)
+        if split == "hssd":
+            hssd_instance_semantics(self.sim)
         self.pathfinder = self.sim.pathfinder
         if spec.navmesh:  # LIMO-sized floor map instead of HM3D's baked one
-            if not self.sim.recompute_navmesh(self.pathfinder, navmesh_settings(dict(spec.navmesh))):
+            if not self.sim.recompute_navmesh(self.pathfinder, navmesh_settings(floor_map_navmesh(split, spec.navmesh))):
                 raise RuntimeError(f"{home}: navmesh recompute failed")
         self.navmesh_sha256 = navmesh_sha256(self.pathfinder)
         self.free_radius = float(self.pathfinder.nav_mesh_settings.agent_radius) - spec.camera_wall_margin_m

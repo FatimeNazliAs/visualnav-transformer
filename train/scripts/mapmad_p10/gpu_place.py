@@ -10,7 +10,10 @@ now?" for every chain. Host side, standard library only, never touches a GPU. Tw
     gpu_place.py clean  <gpu> --owner chain                                         # exit 0 if clean now
     gpu_place.py pick   --owner chain --free-file <f> [--prefer 1] [--fixed ..]    # one usable GPU, preferred first;
                                                                                     # exit 1 if none (caller waits)
+    gpu_place.py pairs  <gpu> --owner chain [--cut N]                             # Phase 15b: pairs that fit now
 --fixed (DRY runs only: P13_GPUS) replaces the watcher's list; the live check still applies (except to `free`).
+Phase 15b: with MAPMAD_GPU_POLICY set, the live check applies the policy (gpu_watch.policy_busy) and `pairs` answers
+how many pairs the policy allows on that GPU now (free VRAM - headroom - YOLOE, minus N OOM cuts; 0 = none).
 Busy GPUs are explained on stderr (the caller's log). Bash keeps one line per decision (p13_lib.sh).
 """
 
@@ -64,13 +67,23 @@ def pick(free: Sequence[str], owner: str, prefer: Sequence[str] = (),
 
 def main(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    p.add_argument("cmd", choices=["free", "usable", "clean", "pick"])
+    p.add_argument("cmd", choices=["free", "usable", "clean", "pick", "pairs"])
     p.add_argument("gpu", nargs="?", help="clean: the GPU")
     p.add_argument("--owner", required=True)
     p.add_argument("--free-file")
     p.add_argument("--fixed", default="", help="DRY runs: these GPUs instead of the watcher's list")
     p.add_argument("--prefer", nargs="*", default=[])
+    p.add_argument("--cut", type=int, default=0, help="pairs: OOM cuts so far")
     a = p.parse_args(argv)
+    if a.cmd == "pairs":
+        import gpu_policy
+        from gpu_watch import gpu_status
+
+        pol = gpu_policy.load()
+        if pol is None:
+            raise SystemExit("gpu_place pairs needs MAPMAD_GPU_POLICY")
+        print(pol.pairs_that_fit(gpu_status()[a.gpu]["free_mib"], a.cut))
+        return 0
     if a.cmd == "clean":
         return 0 if live_check(a.gpu, a.owner) else 1
     free = free_list(a.free_file or "", a.owner, a.fixed or None)

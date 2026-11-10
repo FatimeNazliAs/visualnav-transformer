@@ -13,7 +13,9 @@ HCFG="$REPO/mapmad/configs/${CFG##*/}"   # the same config, host path (p12_plan.
 SCRIPTS="$REPO/train/scripts/mapmad_p14"
 WATCH="$REPO/train/scripts/mapmad_p10/gpu_watch.py"
 PLACE="$REPO/train/scripts/mapmad_p10/gpu_place.py"
+LEDGER_PY="$REPO/train/scripts/mapmad_p10/budget_ledger.py"  # Phase 15b (LEDGER_FILE / LEDGER_STEP)
 CHECK_S="${CHECK_S:-300}"
+export LC_NUMERIC=C  # Phase 15b: the host's tr_TR numbers print "0,5" (awk), which the ledger cannot read
 export MAPMAD_OWNER_ENV=MAPMAD_P13_OWNER
 export P14_OUTPUTS="${P14_OUTPUTS:-${OUT_MOUNT}/mapmad}"
 
@@ -106,8 +108,13 @@ closed_loop() {  # label subdir set total budget_s recog seeds arms... -> 0 all 
     # not counted; CL_USED_S returns it; Phase 14b-3: CL_UNIT_DIV=1 counts wall time x GPUs in use = the GPU-hours of
     # every other step, one unit). A recogniser restarted > 3 times -> 3; no new run for SILENT_S -> the runners
     # are killed (a hang, logged) and the round restarts.
+    # Phase 15b (both optional; unset = as before): LEDGER_FILE + LEDGER_STEP -> every poll interval appends its
+    # GPU-minutes and completed runs to the step's ledger (budget_ledger.py) and the 1.5x stop reads the LEDGER total
+    # (all relaunches), not this invocation's; MAPMAD_GPU_POLICY -> the pairs started on a GPU are the policy's pairs
+    # that fit its free VRAM now (gpu_place.py pairs, minus the OOM cuts in driver/pairs_cut); 0 -> the GPU is skipped.
     local label="$1" subdir="$2" set="$3" total="$4" budget="$5" recog="$6" seeds="$7"; shift 7
     local arms=("$@") round=0 used=0 t_last token g done crashed pids_alive progress_at_round=0 launched=0 seed_args=()
+    local np_g counted=-1 d2 c2 dt
     [[ -n "$seeds" ]] && seed_args=(--seeds $seeds)
     declare -A PIDS=() ENDED=()
     while true; do
@@ -156,13 +163,20 @@ closed_loop() {  # label subdir set total budget_s recog seeds arms... -> 0 all 
             progress_at_round=$(( done + crashed )); launched=0
         fi
         for g in $(free_for); do
+            [[ -n "${CL_ONLY_GPUS:-}" && " $CL_ONLY_GPUS " != *" $g "* ]] && continue  # Phase 15b: reproduced GPUs only
             [[ -n "${PIDS[$g]:-}" || "${ENDED[$g]:-}" == "$token" ]] && continue
             [[ -f "$P14/driver/STOP_gpu${g}_$token" ]] && continue
             gpu_clean "$g" || continue  # live check only for GPUs not already ours (not usable_now: fewer nvidia-smi)
+            np_g="${PAIRS_PER_GPU:-3}"
+            if [[ -n "${MAPMAD_GPU_POLICY:-}" ]]; then  # Phase 15b: what fits next to a tolerated service now
+                np_g="$(place pairs "$g" --cut "$(cat "$P14/driver/pairs_cut" 2>/dev/null || echo 0)")"
+                (( np_g > PAIRS_PER_GPU )) && np_g=$PAIRS_PER_GPU
+                if (( np_g < 1 )); then say "GPU $g: the policy fits no pair now (free VRAM - headroom); not taken"; continue; fi
+            fi
             nvidia-smi >> "$P14/driver/nvidia_smi.log" 2>&1
-            say "GPU event: GPU $g taken by $label (free 20 min, rule 11, live check); ${PAIRS_PER_GPU:-3} pairs, recogniser $recog, token $token"
+            say "GPU event: GPU $g taken by $label (free 20 min, rule 11, live check); $np_g pairs, recogniser $recog, token $token"
             GPU="$g" TOKEN="$token" OWNER="$WHO" STOP_FILE="$C/driver/STOP_gpu${g}_$token" PORT0="${CL_PORT0:-5560}" \
-                RPORT0="${CL_RPORT0:-5700}" IPORT0="${CL_IPORT0:-5960}" RECOG="$recog" PAIRS_PER_GPU="${PAIRS_PER_GPU:-3}" \
+                RPORT0="${CL_RPORT0:-5700}" IPORT0="${CL_IPORT0:-5960}" RECOG="$recog" PAIRS_PER_GPU="$np_g" \
                 bash "$REPO/mapmad/scripts/run_p13_pairs.sh" --config "${CL_CFG:-$CFG}" --subdir "$subdir" --set "$set" \
                 --arms "${arms[@]}" "${seed_args[@]}" ${CL_EXTRA:-} >> "$P14/driver/${label}_gpu${g}.log" 2>&1 &
             PIDS[$g]=$!
@@ -171,7 +185,24 @@ closed_loop() {  # label subdir set total budget_s recog seeds arms... -> 0 all 
         status gpus="${!PIDS[*]}" subdir="${CL_PREFIX:-}$subdir" arms="${arms[*]}" total="$total" step_label="$label"
         t_last=$SECONDS
         pause "${CL_CHECK_S:-300}"
-        used=$(( used + (SECONDS - t_last) * ${#PIDS[@]} / ${CL_UNIT_DIV:-2} ))  # 14b-3: CL_UNIT_DIV=1 -> wall x GPUs
+        dt=$(( (SECONDS - t_last) * ${#PIDS[@]} / ${CL_UNIT_DIV:-2} ))
+        used=$(( used + dt ))  # 14b-3: CL_UNIT_DIV=1 -> wall x GPUs
+        if [[ -n "${LEDGER_STEP:-}" ]]; then  # Phase 15b: the step's ledger (survives relaunches)
+            read -r d2 c2 < <(python3 "$SCRIPTS/p14_status.py" "$P14" count "${CL_PREFIX:-}$subdir" "${arms[@]}")
+            (( counted < 0 )) && counted=$(( done + crashed ))
+            if (( dt > 0 || d2 + c2 > counted )); then  # waiting for a GPU adds nothing
+                python3 "$LEDGER_PY" "$LEDGER_FILE" add "$LEDGER_STEP" "$(awk "BEGIN{print $dt/60}")" \
+                    --runs $(( d2 + c2 - counted )) --note "$label ${!PIDS[*]}" >> "$LOG" 2>&1
+            fi
+            counted=$(( d2 + c2 ))
+            if ! python3 "$LEDGER_PY" "$LEDGER_FILE" check "$LEDGER_STEP" >> "$LOG" 2>&1; then
+                say "$label: LEDGER budget exceeded for step $LEDGER_STEP ($(python3 "$LEDGER_PY" "$LEDGER_FILE" total "$LEDGER_STEP") GPU-min > 1.5 x budget, all launches)"
+                for g in "${!PIDS[@]}"; do touch "$P14/driver/STOP_gpu${g}_$token"; done
+                for g in "${!PIDS[@]}"; do wait "${PIDS[$g]}" 2>/dev/null; done
+                CL_USED_S=$used
+                return 1
+            fi
+        fi
         if (( used > budget )); then
             say "$label: budget exceeded ($(( used / 60 )) min > $(( budget / 60 )) min of GPU-running time)"
             for g in "${!PIDS[@]}"; do touch "$P14/driver/STOP_gpu${g}_$token"; done

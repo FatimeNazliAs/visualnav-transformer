@@ -21,6 +21,8 @@ An arm (config `arms:` entry) = a policy + its weights + what it is shown + what
   part of the headline pair (Phase 12 block item 3: M2-h 3 seeds if headline, else 1);
 - teacher_seen (frontier only): `layer` (a target-layer cell >= tau seen from >= 2 views) or `truth` (Phase 8's
   simulator-truth "seen", the F check); teacher_mode `search` | `explore`;
+- care (Phase 15b, network arms): `none` | `care` (CARE's depth repulsion on the executed network waypoints; config
+  `switches.care`);
 - pick (Phase 14a, network arms): `sample0` (Phase 13: sample 0 every step) | `stick` (A1 "stick with your choice",
   closed_loop/drive_switches.StickPicker); unstuck: `none` | `w4` (the W4 get-unstuck rule, drive_switches.Unstuck);
   the numbers come from the config's `switches` block.
@@ -45,6 +47,7 @@ MARK_DRIVE = ("none", "amark")  # Phase 14b-2 A-mark: drive to an accepted targe
 REVERSE = ("none", "behind")  # Phase 14b-3: "behind" = drive backward to a waypoint behind the robot (|bearing| > 150 deg)
 STOP_MARKS = ("base", "f1med")  # Phase 15a: the stop module's marks (base = P*; f1med = mark_projection.med_cells)
 STOP_CHECK = ("none", "vlm", "vlm_v1", "vlm_v3")  # Phase 15a: VLM check at the stop (vlm = the half-A pick, VLM_PICK.json)
+CARE = ("none", "care")  # Phase 15b: CARE depth steering of the network's waypoints (care_sensor.py + closed_loop/care.py)
 VLM_PICK_FILE = "VLM_PICK.json"  # Phase 15a: the VLM input variant picked on half A (R1), below out_dir
 CHOICES_FILE = "P12_DEV_CHOICES.json"  # Phase 12: the dev decisions (headline, deltas, tau), below out_dir
 
@@ -81,6 +84,7 @@ class Arm:
     reverse: str = "none"  # Phase 14b-3: reverse execution of behind-waypoints (REVERSE; v3's controller)
     stop_marks: str = "base"  # Phase 15a: F1-med marks for the stop module (STOP_MARKS)
     stop_check: str = "none"  # Phase 15a: the VLM check at the stop (STOP_CHECK)
+    care: str = "none"  # Phase 15b: CARE (network arms only; CARE)
 
     def __post_init__(self) -> None:
         if self.policy not in POLICIES:
@@ -110,8 +114,12 @@ class Arm:
             raise ValueError(f"arm {self.name}: stop_marks {STOP_MARKS}, stop_check {STOP_CHECK}")
         if (self.stop_marks != "base" or self.stop_check != "none") and self.target != "recogniser":
             raise ValueError(f"arm {self.name}: the stop switches need a recogniser target layer")
+        if self.care not in CARE:
+            raise ValueError(f"arm {self.name}: care {CARE}")
+        if self.care != "none" and self.reverse != "none":
+            raise ValueError(f"arm {self.name}: CARE is not combined with reverse execution")
         if self.policy in NO_WEIGHTS and (self.pick != "sample0" or self.unstuck != "none" or self.mark_drive != "none"
-                                          or self.reverse != "none"):
+                                          or self.reverse != "none" or self.care != "none"):
             raise ValueError(f"arm {self.name}: the driving switches are for network arms only")
         if "__" in self.name or "." in self.name or "/" in self.name:
             raise ValueError(f"arm {self.name}: no '__', '.' or '/' in an arm name (run ids and file names)")
@@ -140,6 +148,8 @@ class Arm:
             out["stop_marks"] = self.stop_marks
         if self.stop_check != "none":
             out["stop_check"] = self.stop_check
+        if self.care != "none":
+            out["care"] = self.care
         return out
 
     @property

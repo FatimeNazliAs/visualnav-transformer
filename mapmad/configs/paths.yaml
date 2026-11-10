@@ -12,3 +12,4 @@ outputs: /outputs/mapmad              # results, one folder per phase (p0_setup,
 nomad_data: /data                    # NoMaD datasets (GoStanford, SACSoN; read-only in the Habitat container)
 recon: /recon                        # RECON in NoMaD format (read-only; Phase 7 lens sheet + height)
 recon_raw: /recon_raw                # RECON hdf5 files (read-only; Phase 7 height)
+hssd_scenes: /hssd                   # Phase 15b: hssd-hab @ 4369cb98 (read-only download, /mnt/shared_disk/nazli/datasets/hssd-hab)

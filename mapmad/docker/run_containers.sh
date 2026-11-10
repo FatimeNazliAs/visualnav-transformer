@@ -60,6 +60,7 @@ cmd_habitat() {
         -v "$OBJECTNAV_V2":/objectnav:ro \
         -v "$MP3D_SCENES":/mp3d:ro \
         -v "$MP3D_OBJECTNAV":/mp3d_objectnav:ro \
+        -v "$HSSD_SCENES":/hssd:ro \
         -v "$MAPMAD_DATA":/mapmad_data \
         -v "$NOMAD_OUTPUTS":/outputs \
         -v "$HABITAT_STARTER/data":/opt/habitat-starter/data:ro \

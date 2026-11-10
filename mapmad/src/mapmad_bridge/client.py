@@ -16,7 +16,7 @@ import numpy as np
 
 from mapmad_bridge import protocol
 
-EXTRAS = ("map", "grid", "goal_rect", "maps", "rule", "teacher", "timing", "dets", "vf", "amark", "vlm")  # Phase 12: rule, teacher, timing; Phase 13: dets, vf; 14b-2: amark; 15a: vlm
+EXTRAS = ("map", "grid", "goal_rect", "maps", "rule", "teacher", "timing", "dets", "vf", "amark", "vlm", "care")  # Phase 12: rule, teacher, timing; Phase 13: dets, vf; 14b-2: amark; 15a: vlm; 15b: care
 
 
 @dataclass

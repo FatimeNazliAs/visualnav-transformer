@@ -56,7 +56,7 @@ def test_watcher_owner_marker():
 
 def test_watcher_tolerated_users(monkeypatch):
     w = script("gpu_watch")
-    out = {"--query-gpu=index,uuid": "0, U0\n", "--query-compute-apps=pid,gpu_uuid,used_memory": "7, U0, 1600\n8, U0, 400\n"}
+    out = {"--query-gpu=index,uuid,utilization.gpu,memory.free": "0, U0, 3, 20000\n", "--query-compute-apps=pid,gpu_uuid,used_memory": "7, U0, 1600\n8, U0, 400\n"}
 
     def fake(cmd, text=True):
         if cmd[0] == "nvidia-smi":
