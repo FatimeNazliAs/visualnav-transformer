@@ -479,10 +479,85 @@ def cells_md(res: Dict[str, Any]) -> List[str]:
     return L
 
 
+def baseline_name(cmp: Dict[str, Any], ran_c3: bool) -> Tuple[str, str]:
+    """The new baseline (kickoff §3 item 4): C3 if run and it passes vs the better single cell; else the single cell
+    that passes (both pass and C3 fails -> the better one); none passes -> P*."""
+    k1, k2 = cmp["c1_vs_c0"]["keep"], cmp["c2_vs_c0"]["keep"]
+    c3 = next((v for k, v in cmp.items() if k.startswith("c3_vs_")), None)
+    if ran_c3 and c3 is not None and c3["keep"]:
+        return "c3", "P* + F1-med + VLM check (C3 passes the keep rule vs the better single cell)"
+    if k1 and k2:
+        a, b = cmp["c1_vs_c0"], cmp["c2_vs_c0"]
+        better = "c2" if (b["correct_new"], b["precision_new"] or 0) > (a["correct_new"], a["precision_new"] or 0) else "c1"
+        return better, f"{CELL_NAME[better]} (both pass; C3 does not beat the better one)"
+    if k1:
+        return "c1", "P* + F1-med (only C1 passes the keep rule)"
+    if k2:
+        return "c2", "P* + VLM check (only C2 passes the keep rule)"
+    return "c0", "P* stays (neither C1 nor C2 passes the keep rule)"
+
+
+def cmd_gate(args) -> None:
+    lay = RunLayout.load(args.config)
+    base = lay.base
+    res = json.loads((base / "tables" / "cells.json").read_text())
+    chk = json.loads((base / "checks" / "checks.json").read_text())
+    diag = json.loads((base / "v3diag" / "diag.json").read_text())["summary"] if (base / "v3diag" / "diag.json").exists() else None
+    cmp = res["compare"]
+    ran_c3 = "c3" in res["cells"]
+    new_base, why = baseline_name(cmp, ran_c3)
+
+    def row(name: str) -> str:
+        d = cmp.get(name)
+        if d is None:
+            return "not run"
+        return (f"correct stops {fmt(d['correct_new'])} vs {fmt(d['correct_old'])}: {sg(d['diff'], d['ci'])}; precision "
+                f"{fmt(d['precision_new'])} vs {fmt(d['precision_old'])}: {sg(d['precision_diff'], d['precision_ci'])}; "
+                f"keep **{'pass' if d['keep'] else 'no'}**")
+    v2 = (res.get("vlm") or {}).get("c2", {}).get("all", {})
+    c2_all = {a: res["cells"]["c2"]["all"][a] for a in BASE_ARMS} if "c2" in res["cells"] else {}
+    unasked = [s.get("unasked_share") for s in c2_all.values() if s.get("unasked_share") is not None]
+    vlm_txt = (f"VLM map accuracy {fmt((v2.get('map') or {}).get('accuracy'))}, picture {fmt((v2.get('picture') or {}).get('accuracy'))}; "
+               f"false rejects in the zone {v2.get('false_rejects_in_zone')}; unasked share of stops (mean over arms) "
+               f"{fmt(float(np.mean(unasked)) if unasked else None)}; latency mean {fmt((v2.get('latency_ms') or {}).get('mean'), 0)} ms, "
+               f"{fmt(v2.get('calls_per_run'), 2)} calls / run") if v2.get("asks") else "no asks"
+    me = "; ".join(f"{c}: {sg(m['B']['success']['diff'], m['B']['success']['ci'])} (B), oracle "
+                   f"{sg(m['B']['oracle']['diff'], m['B']['oracle']['ci'])}" for c, m in res["map_effect"].items())
+    d15 = (f"15c: maps hidden path-0 behind share logged {fmt(diag['by_mode']['hidden/all']['logged']['path0'])} -> masked "
+           f"{fmt(diag['by_mode']['hidden/all']['masked']['path0'])} (cut {fmt(diag['relative_cut_hidden'])}) -> "
+           f"**{diag['reading']}**") if diag else "15c not run"
+    must = {k: chk.get(k, {}) for k in ("repro", "bench", "contamination", "fairness", "sha256_before", "sha256_after", "det")}
+
+    def verdict(*keys: str) -> str:
+        ok = all(must[k].get("pass") for k in keys)
+        return "**PASS**" if ok else "**FAIL** (" + ", ".join(k for k in keys if not must[k].get("pass")) + ")"
+    L = ["# G15a (draft from the chain's tables and checks)", "",
+         "| # | Check | Pass rule | Verdict |", "|---|---|---|---|",
+         f"| 1 | C1 vs C0 (half B, mean M21b, M21bh, N) | reported | {row('c1_vs_c0')} |",
+         f"| 2 | C2 vs C0 + VLM numbers | reported | {row('c2_vs_c0')}; {vlm_txt} |",
+         f"| 3 | C3 vs better single cell + new baseline | reported | "
+         + (row(next(k for k in cmp if k.startswith('c3_vs_'))) if ran_c3 else "C3 not run (C1 and C2 do not both pass)")
+         + f"; **new baseline: {why}** |",
+         f"| 4 | Map effect per cell; 15-0; 15c | reported | map effect M21b - M21bh, correct stops: {me}; 15-0: "
+         f"checks/p15_0.md, frames.md; {d15} |",
+         f"| 5 | Switch-off identity + replay bench unchanged | must pass | {verdict('repro', 'bench')} — "
+         f"{must['repro'].get('summary', '')}; {must['bench'].get('summary', '')} |",
+         f"| 6 | No contamination | must pass | {verdict('contamination')} — {must['contamination'].get('summary', '')} |",
+         f"| 7 | Fairness + weights sha256 | must pass | {verdict('fairness', 'sha256_before', 'sha256_after')} — "
+         f"{must['fairness'].get('summary', '')}; {must['sha256_after'].get('summary', '')} |",
+         f"| 8 | Determinism (C2, cache off / off / on) | must pass | {verdict('det')} — {must['det'].get('summary', '')} |"]
+    passed = all(v.get("pass") for v in must.values())
+    L += ["", f"Rows 5-8: {'ALL PASS -> self-close' if passed else 'NOT all pass'}. New baseline: `{new_base}`."]
+    write_text_atomic(base / "G15a_table_draft.md", "\n".join(L) + "\n")
+    write_text_atomic(base / "tables" / "gate.json", json.dumps({"must_pass": passed, "new_baseline": new_base,
+                                                                 "why": why}, indent=1) + "\n")
+    print("\n".join(L))
+
+
 def main(argv: Optional[List[str]] = None) -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
-    for name in ("frames", "pick", "cells"):
+    for name in ("frames", "pick", "cells", "gate"):
         s = sub.add_parser(name)
         s.add_argument("--config", type=Path, required=True)
         s.add_argument("--workers", type=int, default=8)
@@ -492,7 +567,7 @@ def main(argv: Optional[List[str]] = None) -> None:
             s.add_argument("--cells", nargs="+", default=["c1", "c2"])
             s.add_argument("--better", choices=("c1", "c2"), help="C3's reference (the better of C1 / C2)")
     args = p.parse_args(argv)
-    {"frames": cmd_frames, "pick": cmd_pick, "cells": cmd_cells}[args.cmd](args)
+    {"frames": cmd_frames, "pick": cmd_pick, "cells": cmd_cells, "gate": cmd_gate}[args.cmd](args)
 
 
 if __name__ == "__main__":

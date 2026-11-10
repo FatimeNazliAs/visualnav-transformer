@@ -20,6 +20,9 @@ MAPMAD_P10_OWNER).
 Phase 12 (§8 rule 11, "recently used counts as busy"): with RECENT_S=3600 a GPU is free for an owner only if, on top of
 the streak, no process of anyone else has been seen on it during the last RECENT_S seconds (default 0 = off, the
 Phase 10/11 behaviour). The last time is kept per GPU in gpu_free.json ("last_foreign").
+Phase 15a (Naz's decision 11-10): MAPMAD_GPU_TOLERATE_USERS="ollama" (comma-separated user names) leaves those users'
+processes out of the lists, so they never make a GPU busy (default empty = every other process counts). Both the
+watcher and the chain (gpu_place.py -> check_now) must run with the same value.
 """
 
 import json
@@ -31,6 +34,7 @@ from typing import Dict, List
 
 OWNERS = ("any", "chain", "twin")
 OWNER_ENV = os.environ.get("MAPMAD_OWNER_ENV", "MAPMAD_P10_OWNER").encode()
+TOLERATED = {u for u in os.environ.get("MAPMAD_GPU_TOLERATE_USERS", "").split(",") if u.strip()}
 
 
 def owner_of(pid: int) -> str:
@@ -65,6 +69,8 @@ def gpu_processes() -> Dict[str, List[Dict]]:
             cmd = subprocess.check_output(["ps", "-o", "args=", "-p", str(pid)], text=True).strip()[:160]
         except subprocess.CalledProcessError:
             user, cmd = "?", "?"
+        if user in TOLERATED:
+            continue
         out.setdefault(idx.get(parts[1], parts[1]), []).append(
             {"pid": pid, "owner": owner_of(pid), "mib": parts[2], "user": user, "cmd": cmd})
     return out

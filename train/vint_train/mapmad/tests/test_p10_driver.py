@@ -54,6 +54,23 @@ def test_watcher_owner_marker():
     assert w.owner_of(10 ** 9) == "other"  # no such process: busy, never ours
 
 
+def test_watcher_tolerated_users(monkeypatch):
+    w = script("gpu_watch")
+    out = {"--query-gpu=index,uuid": "0, U0\n", "--query-compute-apps=pid,gpu_uuid,used_memory": "7, U0, 1600\n8, U0, 400\n"}
+
+    def fake(cmd, text=True):
+        if cmd[0] == "nvidia-smi":
+            return out[cmd[1]]
+        return {"user=": {"7": "ollama", "8": "koray"}, "args=": {"7": "llama-server", "8": "train"}}[cmd[2]][cmd[4]]
+
+    monkeypatch.setattr(w.subprocess, "check_output", fake)
+    assert [p["pid"] for p in w.gpu_processes()["0"]] == [7, 8]  # default: everyone counts
+    monkeypatch.setattr(w, "TOLERATED", {"ollama"})
+    assert [p["pid"] for p in w.gpu_processes()["0"]] == [8]
+    monkeypatch.setattr(w, "owner_of", lambda pid: "other")
+    assert w.check_now("0", "chain") == 1  # koray still makes it busy
+
+
 def test_run_c_verdict_table():
     d = script("p10_c_decide")
     ok = {k: {"pass": True} for k in ("row1", "row2", "row3", "row4", "seen", "guard")}
