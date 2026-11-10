@@ -124,8 +124,13 @@ def cmd_frames(args) -> None:
     make = limo_factory(args.gpu, 0)
     robot, cur = None, None
     with open(f, "a") as log:
-        for k, scene, s in frame_plan(int(h3["frames"]), int(h3["frame_seed"])):
-            if k % args.workers != args.worker or k in done:
+        mine = [f for f in frame_plan(int(h3["frames"]), int(h3["frame_seed"])) if f[0] % args.workers == args.worker]
+        for k, scene, s in sorted(mine, key=lambda f: (f[1], f[0])):  # grouped by scene: each scene loads once per
+            if k in done:                                               # worker (a frame's pose = its own seed only)
+                continue
+            if scene in set(h3.get("skip_scenes") or []):  # the renderer aborts the process on this scene's materials
+                log.write(json.dumps({"frame": k, "scene": scene, "error": "skipped: renderer abort (config skip_scenes)"}) + "\n")
+                log.flush()
                 continue
             if scene != cur:
                 if robot is not None:

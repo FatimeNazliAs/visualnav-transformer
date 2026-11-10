@@ -45,3 +45,12 @@ def test_set_guard_refuses_the_exam_fingerprint(monkeypatch):
 def test_guard_file_lists_the_frozen_exam_fingerprint_when_frozen():
     doc = json.loads(exam_guard.GUARD_FILE.read_text())
     assert all(len(f) == 64 for f in doc["exam_fingerprints"])
+
+
+def test_the_frozen_hssd_exam_set_is_refused():
+    """Gate row 6: the exam set frozen in H2 (hssd/exam/FINGERPRINT, 300 episodes, 2026-11-10) is listed and refused
+    by the real guard file (no monkeypatch)."""
+    fp = "ebd2f8e25410824cb30fd7336e7e446e60b54bd0579b0994d9cb398af2f5d79a"
+    assert exam_guard.guard()["exam_fingerprints"] == [fp]
+    with pytest.raises(ExamGuardError):
+        check_set(fp, [])

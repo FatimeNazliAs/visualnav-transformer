@@ -20,6 +20,8 @@ hssd:
     frame_seed: 15503
     smoke_episodes: 20                # the first 20 dev episodes (file order), M21b + P*
     smoke_arm: M21b_w4_d_am
+    skip_scenes: ["108736611_177263226"]  # habitat-sim 0.3.3 aborts rendering it (Magnum commonTextureMatrix assertion;
+                                        # all 4 H3 workers died there, 2026-11-10); its frames are logged as skipped
 
 sets:
   hssd_dev: {folder: hssd/dev, seed_salt: mapmad-p15hd}   # H3 smoke drive only (dev pool)

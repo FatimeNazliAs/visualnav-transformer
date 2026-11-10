@@ -39,7 +39,7 @@ def care_lines(t: int) -> List[str]:
     if c is None:
         who = "W4 get-unstuck" if "unstuck" in pol else ("A-mark" if "amark" in pol else "waiting")
         return [f"CARE: not active ({who} drives)"]
-    lines = [f"CARE: {c['n']} obstacle points <= 1.2 m · rotation {c['rot_deg']:+.1f} deg",
+    lines = [f"CARE: {c['n']} obstacle pts (<= 1.2 m) · rot {c['rot_deg']:+.1f} deg",
              f"force at k* ({c['force'][0]:+.2f}, {c['force'][1]:+.2f})"]
     if c.get("fov"):
         lines.append("Safe-FOV: TURN IN PLACE (|heading| > 30 deg)")
@@ -52,10 +52,10 @@ def patch() -> None:
 
     def caption(text, episode, name, t, n, events):
         base_caption(text, episode, name, t, n, events)
-        nx, ny = zv.NUM_XY
-        for k, line in enumerate(care_lines(t)):
-            colour = (255, 170, 90) if "TURN" in line else ((150, 200, 255) if "rotation" in line else (230, 230, 230))
-            text.add((nx + 8, ny + 70 + 22 * (11 + k)), line, 17, colour)
+        nx, ny = zv.NUM_XY  # CARE lines: right column under the near-window legend (free; the per-step box list and
+        for k, line in enumerate(care_lines(t)):  # the timeline title sit left / below)
+            colour = (255, 170, 90) if "TURN" in line else ((150, 200, 255) if " rot " in line else (230, 230, 230))
+            text.add((nx + 462, ny + 140 + 24 * k), line, 17, colour)
 
     def render_one(service, boxes, layout, table, arm, episode, k, args, tau, vname):
         log = steplog.read(layout.log(arm, run_id(episode["episode_id"], k)))

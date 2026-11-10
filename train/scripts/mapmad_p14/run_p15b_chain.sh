@@ -211,6 +211,10 @@ main() {
     # --- 4. S1 + T: checks, tables, gate draft --------------------------------------------------------------------------
     STEP="4 checks + tables"
     status step="$STEP" --state RUNNING
+    local rg=() f  # gate row 5 over EVERY reproduced GPU (the per-GPU D0 calls each overwrite the 'repro' record)
+    for f in "$P14"/checks/repro_ok_g*; do [[ -e "$f" ]] && rg+=("${f##*_g}"); done
+    (( ${#rg[@]} )) && { run_bg dxe "" "python -m vint_train.mapmad.closed_loop.p15b_checks repro --config $CFG --gpus ${rg[*]}" \
+        >> "$P14/driver/checks.log" 2>&1 || stop "C0 reproduction check over all GPUs failed (gate row 5)"; }
     run_bg dxe "" "python -m vint_train.mapmad.closed_loop.p15b_checks fairness --config $CFG" >> "$P14/driver/checks.log" 2>&1 \
         || stop "fairness check failed (gate row 7; checks/checks.json)"
     run_bg dxe "" "python -m vint_train.mapmad.closed_loop.p15b_checks contamination --config $CFG --pytest-log $C/checks/pytest_guard.log" \

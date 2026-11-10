@@ -154,4 +154,8 @@ Rules `/outputs/mapmad/p15b_care/p15b_rules.md` (+ sha256, copy in `mapmad/confi
 `mapmad_sim/care_sensor.py` (CARE obstacle points), `exam_guard.py`, `hssd_set.py`, `run_plan_p15b.py`,
 `mapmad/scripts/p15b_hssd_download.py`, `p15b_hssd_episodes.py`, `p15b_hssd_h3.py`; NoMaD side `closed_loop/care.py`
 (repulsion, rotation, Safe-FOV; `NomadPolicy.care`), `p15b_symptoms.py`, `p15b_checks.py`, `p15b_tables.py`.
+Part 1 / Part 3 by hand: `p15b_hssd_h3.py vpcheck` (H2 view-point rule vs dev renders), `p15b_videos.py pick | render`
+(+ `p13_videos.py check`); `hssd.h3.skip_scenes` lists dev scenes whose render aborts habitat-sim (scene ids quoted:
+YAML reads `1087..._1772...` as an integer). Logged helpers of the 15b run: `p15b_care/driver/render_videos.sh`,
+`h3_frames_resume.sh`, `h3_smoke_rerun.sh`. The host shell is tr_TR: `p14_lib.sh` exports `LC_NUMERIC=C`.
 Never edit a chain script while its screen runs.
