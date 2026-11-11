@@ -1,0 +1,3 @@
+# Phase 15d DRY (Part 1 only, never results): p15d_audit.yaml with its own output folder (2 names + 2 frames).
+extends: p15d_audit.yaml
+out_dir: p15d_dry

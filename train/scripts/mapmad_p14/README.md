@@ -159,3 +159,22 @@ Part 1 / Part 3 by hand: `p15b_hssd_h3.py vpcheck` (H2 view-point rule vs dev re
 YAML reads `1087..._1772...` as an integer). Logged helpers of the 15b run: `p15b_care/driver/render_videos.sh`,
 `h3_frames_resume.sh`, `h3_smoke_rerun.sh`. The host shell is tr_TR: `p14_lib.sh` exports `LC_NUMERIC=C`.
 Never edit a chain script while its screen runs.
+
+## Phase 15d · HSSD truth audit (is FT YOLOE's AP50 0.078 on HSSD real or a labelling artefact?)
+
+Dev pool only: no driving, no training, no exam. Rules `/outputs/mapmad/p15d_audit/p15d_rules.md` (+ sha256, copy in
+`mapmad/configs/`); config `p15d_audit.yaml` (DRY `p15d_dry.yaml`); GPU policy = 15b's file (copied to `driver/`).
+Outputs `/mnt/shared_disk/nazli/nomad_outputs/mapmad/p15d_audit/` (`STATUS.md` (agent), `phase15d_log.md`, `driver/`
+(`budget.json`, `chain.log`, `chain_status.md`, `owners.log`), `audit/` (`names.csv`, `objects/`, `thumbs/`,
+`mapping_v2.*`, `frames/`, `frames.csv`, `exam_truth_v2.*`, `render_guard.jsonl`), `frames/run_a|run_b/`, `tables/`
+(`rescore.*`), `checks/`, `_trash/`).
+
+| Script | What it does |
+|---|---|
+| `launch_p15d.sh [dry]` | starts screens `p15d_chain` (or `p15d_dry`) + `_watch`, and `p15d_gpuwatch` if not running |
+| `run_p15d_chain.sh` | pre-flight (rules sha256, policy, ledger P0/A2/A3/A4, pytest, weights + exam sha256 before) → A1 names (CPU) → A2 thumbnails ‖ A4 frame runs a + b (both GPUs when free, ledger-counted, killed above 1.5x) → thumbnail sheets, compare (a vs 15b, a vs b), re-score v1 twice, guardcheck, weights sha256 after |
+
+Habitat side: `mapmad_sim/hssd_audit.py` (name table, pre-set name rule, truth from saved components, 15b scoring,
+frame selection, audited scoring), `mapmad/scripts/p15d_audit.py` (all steps; every sensor simulator through
+`open_dev_sim`). Part 3 by hand: `p15d_audit.py mapping | frame-sheets | rescore | exam` after the labels
+(`audit/thumb_labels.csv`, `audit/frames.csv`).

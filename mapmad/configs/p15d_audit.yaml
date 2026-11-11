@@ -1,0 +1,38 @@
+# Phase 15d · HSSD truth audit (kickoff ~/projects/nomad-mapmad/.p15d_kickoff.md v1.0; rules frozen in
+# /outputs/mapmad/p15d_audit/p15d_rules.md + .sha256, copy in configs/p15d_rules.md). Extends 15b's HSSD config (camera,
+# recogniser "picked" = FT YOLOE at 0.05, hssd.h3 frame plan + skip list, view-point rules). DEV POOL ONLY: no sensor
+# render in an exam-pool scene (open_dev_sim + 15b's exam guard), no driving, no training.
+extends: p15b_hssd.yaml
+out_dir: p15d_audit
+
+p15d:
+  source:                             # 15b, read only (paths below <outputs>)
+    h3_frames: p15b_care/hssd/h3/frames
+    domain_shift: p15b_care/hssd/domain_shift.json
+    geometry_dev: p15b_care/hssd/geometry/dev
+    exam_set: p15b_care/hssd/exam
+  weights: p14b2_recog/train/ft/weights/last.pt
+  weights_sha256: 93c66d287b1ae11c351364045c640eaf9d92c5432f15d825ccfc5b6850e04fd3
+  names:
+    min_instances: 3                  # names with fewer instances in dev: listed, not audited
+  thumbs:
+    seed: 15701
+    per_name: 3
+    rings_m: [1.5, 2.0]               # horizontal box distance; 2.0 only if nothing is free at 1.5
+    ring_tol_m: 0.1
+    grid_m: 0.1
+    candidates: 16                    # view points rendered per ring (evenly spread by angle)
+    min_pixels: 300                   # "free" = the instance shows >= 300 px at 640 x 480
+    resolution: [640, 480]
+    pitch_clip_deg: [-30.0, 60.0]
+    floor_below_m: 2.0                # floor point between box bottom - 2.0 m and box bottom + 0.3 m
+    floor_above_m: 0.3
+    thumb: [256, 192]
+    margin: 0.25
+    names_per_sheet: 16
+  frames:
+    seed: 15702
+    per_cat: 20
+    free: 20
+    per_sheet: 4
+  budgets_gpu_h: {P0: 0.2, A2: 0.5, A3: 0.2, A4: 0.5}
